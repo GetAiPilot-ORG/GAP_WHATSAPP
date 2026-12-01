@@ -499,7 +499,7 @@ function Header({ range, setRange, isFetching, refetch, freshness }) {
                     <Grid2X2 className="h-3.5 w-3.5" />
                     Command Center
                 </div>
-                <div className="flex items-center gap-1.5 mt-0.5"><h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">Dashboard</h1><InfoHelp text="Real-time WhatsApp Business operations center for monitoring incoming customer messages, automated replies, delivery health, and Meta Cloud API spend." /></div>
+                <div className="flex items-center gap-1.5 mt-0.5"><h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">Dashboard</h1><InfoHelp tutorial="dashboard" text="Real-time WhatsApp Business operations center for monitoring incoming customer messages, automated replies, delivery health, and Meta Cloud API spend." /></div>
                 <p className="mt-0.5 text-xs text-gray-500">Real-time WhatsApp performance, customer readiness, and automation health.</p>
             </div>
 
@@ -547,7 +547,7 @@ function BillingOverviewStrip({ overview }) {
         <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto]">
             <div className="group relative rounded-lg border border-gray-200 bg-white p-4 shadow-2xs hover:border-gray-300 hover:shadow-xs transition-all duration-200 ease-out flex flex-col justify-between h-full min-h-[110px] antialiased">
                 <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5"><span className="text-xs font-semibold tracking-wider text-gray-500">Wallet Balance</span><InfoHelp text="Prepaid balance in Indian Rupees (INR) automatically deducted in real time for Meta WhatsApp conversation charges." /></div>
+                    <div className="flex items-center gap-1.5"><span className="text-xs font-semibold tracking-wider text-gray-500">Wallet Balance</span><InfoHelp tutorial="billing" text="Prepaid balance in Indian Rupees (INR) automatically deducted in real time for Meta WhatsApp conversation charges." /></div>
                     <div className="h-7 w-7 rounded-md bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100 shrink-0">
                         <Wallet className="h-3.5 w-3.5" />
                     </div>

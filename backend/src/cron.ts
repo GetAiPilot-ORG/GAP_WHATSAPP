@@ -16,6 +16,15 @@ export function startCronJobs() {
         }
     });
 
+    cron.schedule('17 * * * *', async () => {
+        try {
+            const { sampleConnectedNumberQuality } = await import('./services/accountHealth.service.js');
+            await sampleConnectedNumberQuality();
+        } catch (error) {
+            console.error('[AccountHealth] Number quality sampling failed:', error);
+        }
+    }, { noOverlap: true });
+
     if (process.env.BROADCAST_QUEUE_ENABLED === 'true') {
         console.log('[broadcast] Legacy campaign cron disabled; BullMQ owns scheduling and recovery');
         return;

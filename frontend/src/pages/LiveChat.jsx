@@ -1,3 +1,4 @@
+import InfoHelp from "../components/InfoHelp";
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { get, set } from 'idb-keyval'
 import { Search, MoreVertical, Paperclip, Send, Smile, Phone, Tag, Check, CheckCheck, Clock, AlertCircle, Info, ChevronLeft, ChevronDown, ArrowDown, FileText, Mic, Pencil, Bot, User, ExternalLink, Reply, Forward, X, Copy, Trash2, Archive, Pin, PinOff, MailOpen, Star, StarOff, Eraser, Inbox, BellOff, MessageSquare, MessageSquareText, Sparkles } from 'lucide-react'
@@ -3769,6 +3770,7 @@ export default function LiveChat() {
                                     </div>
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+                                    <InfoHelp tutorial="chats" />
                                     {/* WhatsApp Rules Guide Button - hidden on mobile, visible on sm+ */}
                                     <button
                                         type="button"

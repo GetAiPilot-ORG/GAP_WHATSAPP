@@ -1,3 +1,4 @@
+import InfoHelp from "../components/InfoHelp";
 import { useState, useEffect, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
@@ -248,7 +249,7 @@ export default function TeamMembers() {
         <div className="space-y-5 px-4 pb-8 text-gray-900 sm:px-6 lg:px-8">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                    <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-slate-950">Team Members</h1>
+                    <div className="flex flex-wrap items-center gap-2"><h1 className="text-[22px] font-semibold tracking-[-0.02em] text-slate-950">Team Members</h1><InfoHelp tutorial="team" /></div>
                     <p className="mt-1 text-[13px] text-slate-500">Manage your agents, availability, assignments and access</p>
                 </div>
                 {isAdmin && <button type="button" onClick={() => setIsInviteOpen(true)} className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-[#0b74c9] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#0867b4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"><UserPlus size={16} />Invite member</button>}

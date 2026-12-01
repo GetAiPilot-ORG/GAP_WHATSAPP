@@ -21,6 +21,55 @@ export interface AccountHealthSummary {
     last_updated: string;
 }
 
+export async function recordNumberQuality(accountId: string, meta: any, checkedAt = new Date()) {
+    if (!['GREEN', 'YELLOW', 'RED'].includes(meta?.quality_rating)) return;
+    const observedAt = checkedAt.toISOString();
+    const { data: previous, error: readError } = await supabase
+        .from('whatsapp_number_quality_history')
+        .select('observed_at, quality_rating, messaging_limit_tier')
+        .eq('wa_account_id', accountId)
+        .order('observed_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+    if (readError) throw readError;
+    const tier = meta.whatsapp_business_manager_messaging_limit ?? null;
+    if (previous && Date.parse(previous.observed_at) >= checkedAt.getTime()) return;
+    if (previous && previous.quality_rating === meta.quality_rating && previous.messaging_limit_tier === tier
+        && checkedAt.getTime() - Date.parse(previous.observed_at) < 60 * 60 * 1000) return;
+
+    const { error } = await supabase.from('whatsapp_number_quality_history').upsert({
+        wa_account_id: accountId,
+        observed_at: observedAt,
+        quality_rating: meta.quality_rating,
+        messaging_limit_tier: tier,
+    }, { onConflict: 'wa_account_id,observed_at', ignoreDuplicates: true });
+    if (error) throw error;
+}
+
+export async function sampleConnectedNumberQuality() {
+    const { decryptToken } = await import('../utils/crypto.js');
+    const { fetchMetaMessagingLimits } = await import('./meta.service.js');
+    const { data: accounts, error } = await supabase.from('w_wa_accounts')
+        .select('id, phone_number_id, access_token_encrypted')
+        .eq('status', 'connected')
+        .not('whatsapp_business_account_id', 'is', null)
+        .not('phone_number_id', 'is', null)
+        .not('access_token_encrypted', 'is', null);
+    if (error) throw error;
+
+    for (const account of accounts) {
+        try {
+            const meta = await fetchMetaMessagingLimits(account.phone_number_id, decryptToken(account.access_token_encrypted));
+            await recordNumberQuality(account.id, meta);
+        } catch (error) {
+            console.warn('[AccountHealth] Number quality sample unavailable:', account.id, (error as Error).message);
+        }
+    }
+    const { error: cleanupError } = await supabase.from('whatsapp_number_quality_history')
+        .delete().lt('observed_at', new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString());
+    if (cleanupError) throw cleanupError;
+}
+
 export class AccountHealthService {
     /**
      * Single Writer Authority for computing and persisting WhatsApp Account health.

@@ -1,3 +1,4 @@
+import NumberQualityHistory from "../components/NumberQualityHistory";
 import InfoHelp from '../components/InfoHelp'
 import React, { Component, createElement, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -419,7 +420,7 @@ function WhatsAppConnectContent() {
     return (
         <div className="mx-auto max-w-7xl space-y-4 sm:space-y-6 pb-12 sm:pb-20">
             <header className="flex flex-wrap items-start justify-between gap-3">
-                <div><h1 className="text-[22px] font-semibold text-gray-950">WhatsApp accounts</h1>
+                <div><div className="flex items-center gap-2"><h1 className="text-[22px] font-semibold text-gray-950">WhatsApp accounts</h1><InfoHelp tutorial="accounts" /></div>
                     <p className="mt-1 text-[13px] text-gray-600">Manage your connected numbers, readiness and messaging access.</p></div>
                 <div className="text-right text-sm text-gray-700"><p className="font-semibold">{numberCapacity?.planName}</p>
                     <p>{numberCapacity?.limit === null ? 'Checking number allowance…' : `${numberCapacity.used} / ${numberCapacity.limit < 0 ? 'Unlimited' : numberCapacity.limit} numbers connected`}</p></div>
@@ -479,7 +480,7 @@ function WhatsAppConnectContent() {
                     <div className="max-w-3xl">
                         <h2 className="mt-3 text-base sm:text-xl font-bold text-gray-950">
                             How messaging works after connecting your number
-                            <InfoHelp text="Meta WhatsApp Cloud API enforces a 24-hour customer service window for freeform chat and template approval for business-initiated conversations." />
+                            <InfoHelp tutorial="accounts" text="Meta WhatsApp Cloud API enforces a 24-hour customer service window for freeform chat and template approval for business-initiated conversations." />
                         </h2>
                         <p className="mt-1.5 text-xs sm:text-sm leading-relaxed text-gray-600">
                             Meta WhatsApp Cloud API has specific rules: You can only send freeform text messages within the <strong>24-Hour Customer Care Window</strong> after a customer texts you. To initiate a chat with a new contact, an approved <strong>Template Message</strong> is required.
@@ -1116,12 +1117,13 @@ function AccountCard({ account, campaigns, diagnostics, loading, disconnecting, 
                 </div>
             </div>
 
-            {isMeta && <div className="mb-4 grid grid-cols-2 gap-3 text-sm">
-                <div className="rounded-lg bg-gray-50 p-3"><p className="text-xs text-gray-500">Number quality</p><p className="mt-1 font-medium">{diagnostics?.phone_number_access?.quality_rating || account.quality_rating || 'Not checked'}</p></div>
-                <div className="rounded-lg bg-gray-50 p-3"><p className="text-xs text-gray-500">Meta messaging tier</p><p className="mt-1 font-medium">{diagnostics?.phone_number_access?.messaging_limit_tier || account.messaging_limit || 'Not checked'}</p></div>
-                <Link to="/dashboard" className="text-[#0b74c9] hover:underline">Workspace analytics</Link>
-                <Link to="/broadcast/history" className="text-[#0b74c9] hover:underline">Broadcast history & counts</Link>
-            </div>}
+            {isMeta && <>
+                <NumberQualityHistory key={account.id} accountId={account.id} diagnostics={diagnostics} />
+                <div className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-sm">
+                    <Link to="/dashboard" className="text-[#0b74c9] hover:underline">Workspace analytics</Link>
+                    <Link to="/broadcast/history" className="text-[#0b74c9] hover:underline">Broadcast history &amp; counts</Link>
+                </div>
+            </>}
             <p className="mb-4 text-xs text-gray-600">Recent broadcasts for this number: <strong>{campaigns ? campaigns.length : 'Unavailable'}</strong> · Sent: <strong>{campaigns ? campaigns.reduce((total, item) => total + Number(item.sent_count || 0), 0) : 'Unavailable'}</strong><span className="mt-1 block">Based on the latest 100 workspace campaigns. Meta messaging tier is separate from your subscription’s number allowance.</span></p>
             {isMeta && !businessVerification && <p className="mb-4 rounded-lg border border-gray-200 p-3 text-xs text-gray-600">Business verification: {account.business_verification_status || 'Not checked — run Verify Check for live status.'}</p>}
             {account.connection_type !== 'qr_session' && businessVerification && (

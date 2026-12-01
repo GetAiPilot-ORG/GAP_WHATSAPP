@@ -4,7 +4,7 @@ import fs from "fs";
 import { supabase } from "../config/supabase.js";
 import { io } from "../socket.js";
 import { encryptToken, decryptToken } from "../utils/crypto.js";
-import { AccountHealthService } from "../services/accountHealth.service.js";
+import { AccountHealthService, recordNumberQuality } from "../services/accountHealth.service.js";
 import { cleanText, cleanNullableText, isValidEmail } from "../utils/format.js";
 import {
   enrichTemplateExamplesWithRealisticSamples,
@@ -19,6 +19,7 @@ import {
   getQrAccountDiagnostics,
   isMetaCloudAccount,
   getOrgWhatsappAccount,
+  fetchMetaMessagingLimits,
   fetchMetaBusinessProfile,
   uploadMetaProfilePicture,
   updateMetaBusinessProfile,
@@ -245,7 +246,6 @@ export async function getAccountMessagingLimits(req: any, res: Response) {
     }
 
     const token = decryptToken(account.access_token_encrypted);
-    const fields = "display_phone_number,verified_name,quality_rating,whatsapp_business_manager_messaging_limit,code_verification_status";
     const checkedAt = new Date();
     const windowStart = new Date(checkedAt.getTime() - 24 * 60 * 60 * 1000).toISOString();
     const recentBroadcasts = () => supabase.from("w_campaign_recipients")
@@ -271,13 +271,7 @@ export async function getAccountMessagingLimits(req: any, res: Response) {
       .lte("created_at", checkedAt.toISOString());
 
     const [meta, submitted, delivered, legacySubmitted, legacyDelivered, portfolioUsage] = await Promise.allSettled([
-      fetch(
-        `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(account.phone_number_id)}?fields=${fields}`,
-        { headers: { Authorization: `Bearer ${token}` } },
-      ).then(async response => {
-        if (!response.ok) throw new Error(`Meta messaging limits request failed (${response.status})`);
-        return response.json();
-      }),
+      fetchMetaMessagingLimits(account.phone_number_id, token),
       recentBroadcasts(),
       recentBroadcasts().or("delivered_at.not.is.null,read_at.not.is.null"),
       legacyBroadcasts(),
@@ -316,6 +310,42 @@ export async function getAccountMessagingLimits(req: any, res: Response) {
     res.status(/not found/i.test(err.message) ? 404 : 500).json({
       error: err.message || "Failed to load messaging limits",
     });
+  }
+}
+
+export async function getAccountQualityHistory(req: any, res: Response) {
+  try {
+    const account = await getOrgWhatsappAccount(req.params.id, req.organization_id);
+    if (!account?.phone_number_id || !account.whatsapp_business_account_id) {
+      return res.status(404).json({ error: "Meta WhatsApp account not found" });
+    }
+
+    let current = null;
+    if (account.access_token_encrypted) {
+      try {
+        const meta = await fetchMetaMessagingLimits(account.phone_number_id, decryptToken(account.access_token_encrypted));
+        const checkedAt = new Date();
+        current = {
+          quality_rating: ["GREEN", "YELLOW", "RED"].includes(meta.quality_rating) ? meta.quality_rating : null,
+          messaging_limit_tier: meta.whatsapp_business_manager_messaging_limit ?? null,
+          checked_at: checkedAt.toISOString(),
+        };
+        await recordNumberQuality(account.id, meta, checkedAt);
+      } catch (error) {
+        console.warn("[AccountHealth] Live quality check unavailable:", (error as Error).message);
+      }
+    }
+
+    const { data, error } = await supabase.from("whatsapp_number_quality_history")
+      .select("observed_at, quality_rating, messaging_limit_tier")
+      .eq("wa_account_id", account.id)
+      .gte("observed_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
+      .order("observed_at", { ascending: false })
+      .limit(1000);
+    res.json({ current, history: error ? null : data.reverse() });
+  } catch (error) {
+    console.error("[AccountHealth] Quality history failed:", error);
+    res.status(500).json({ error: "Number health is unavailable" });
   }
 }
 

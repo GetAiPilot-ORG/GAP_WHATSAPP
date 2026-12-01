@@ -1,3 +1,4 @@
+import InfoHelp from "../components/InfoHelp";
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
@@ -66,7 +67,7 @@ export default function Signup() {
 
                         <div className="rounded-[24px]">
                             <p className="mb-3 text-sm font-semibold text-emerald-600">New account</p>
-                            <h1 className="text-4xl font-extrabold tracking-tight text-gray-950">Create your account</h1>
+                            <div className="flex flex-wrap items-center gap-2"><h1 className="text-4xl font-extrabold tracking-tight text-gray-950">Create your account</h1><InfoHelp tutorial="gettingStarted" /></div>
                             <p className="mt-3 text-sm leading-6 text-gray-500">
                                 Already have an account?{' '}
                                 <Link to="/login" className="font-semibold text-emerald-700 hover:text-emerald-800">
