@@ -855,6 +855,36 @@ export async function handleWebhook(req: any, res: Response) {
       continue;
     }
 
+    if (APP_SECRET && wa_account_id) {
+      const usageEvents = [
+        ...(value.messages || [])
+          .filter((message: any) => !message.group_id && !isGroupOrChannelWaId(message.from))
+          .map((message: any) => ({ id: message.id, recipient: message.from, timestamp: message.timestamp, type: "inbound" })),
+        ...(value.statuses || [])
+          .filter((status: any) => status.recipient_type !== "group" && ["sent", "delivered", "read"].includes(status.status))
+          .map((status: any) => ({ id: status.id, recipient: status.recipient_id, timestamp: status.timestamp, type: status.status })),
+      ].filter(event => event.id && /^\d+$/.test(event.recipient) && /^\d{10}$/.test(event.timestamp))
+        .map(event => ({
+          wa_account_id,
+          message_id: event.id,
+          recipient: event.recipient,
+          event_type: event.type,
+          event_at: new Date(Number(event.timestamp) * 1000).toISOString(),
+        }));
+
+      if (usageEvents.length > 0) {
+        try {
+          const { error } = await supabase.from("whatsapp_messaging_events").upsert(usageEvents, {
+            onConflict: "wa_account_id,message_id,event_type",
+            ignoreDuplicates: true,
+          });
+          if (error) throw error;
+        } catch (error) {
+          webhookError("messaging_usage.record_failed", error, { requestId, wa_account_id });
+        }
+      }
+    }
+
     // 2. Handle Messages (Inbound)
     for (const msg of value.messages || []) {
       const contacts = value.contacts || [];

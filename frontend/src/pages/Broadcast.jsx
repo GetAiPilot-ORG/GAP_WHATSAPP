@@ -2,13 +2,13 @@ import { TemplateQuickReplyCoverage } from "../components/flow-builder/QuickRepl
 import InfoHelp from '../components/InfoHelp'
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Send, Users, FileText, Calendar, Check, ArrowRight, LayoutGrid, Loader2, RotateCw, Clock, Trash2, ChevronDown, ChevronUp, Upload, Link as LinkIcon, Info, Wallet, Pause, Play, Phone, MessageSquare, ShieldCheck, TrendingUp, Search, X, Megaphone } from 'lucide-react'
+import { Send, Users, FileText, Calendar, Check, ArrowRight, LayoutGrid, Loader2, RotateCw, Clock, Trash2, ChevronDown, ChevronUp, Upload, Link as LinkIcon, Info, Wallet, Pause, Play, Phone, MessageSquare, ShieldCheck, Search, X, Megaphone } from 'lucide-react'
 import { format } from 'date-fns'
 import { useAuth } from '../context/AuthContext'
 import { useDialog } from '../context/DialogContext'
 import { useWhatsAppAccounts } from '../context/WhatsAppAccountContext'
 import { formatINRFromPaise } from '../config/whatsappPricing'
-import { MESSAGING_TIERS, getMessagingTierLabel, isCurrentTier } from '../utils/messagingLimits'
+import { getMessagingTierLabel } from '../utils/messagingLimits'
 import DateTimePicker from '../components/DateTimePicker'
 import Modal from '../components/Modal'
 import { BACKEND_URL as API_URL } from '../config/api'
@@ -208,7 +208,7 @@ export default function Broadcast({ defaultTab = 'new' }) {
     const [contacts, setContacts] = useState([])
     const [templates, setTemplates] = useState([])
 
-    const [isLoading, setIsLoading] = useState({ accounts: isAccountsLoading, tags: true, templates: true, contacts: false })
+    const [isLoading, setIsLoading] = useState({ tags: true, templates: true, contacts: false })
     const [isSending, setIsSending] = useState(false)
     const [sendResult, setSendResult] = useState(null)
     const [billingEstimate, setBillingEstimate] = useState(null)
@@ -408,33 +408,42 @@ export default function Broadcast({ defaultTab = 'new' }) {
     }, [token]);
 
     useEffect(() => {
-        if (!campaign.wa_account_id) {
+        if (!campaign.wa_account_id || activeTab === 'history') {
             setMessagingLimits(null)
             setMessagingLimitsState('idle')
             return
         }
 
         let cancelled = false
+        let refreshTimer
         setMessagingLimits(null)
         setMessagingLimitsState('loading')
-        apiCall(`${API_URL}/api/whatsapp/accounts/${campaign.wa_account_id}/messaging-limits`)
-            .then(async res => {
-                const data = await res.json().catch(() => ({}))
-                if (!res.ok) throw new Error(data.error || 'Could not load Meta messaging limits')
-                return data
-            })
-            .then(data => {
+
+        const refresh = async () => {
+            try {
+                const response = await apiCall(`${API_URL}/api/whatsapp/accounts/${campaign.wa_account_id}/messaging-limits`)
+                if (!response.ok) throw new Error('Could not load messaging limits')
+                const data = await response.json()
                 if (!cancelled) {
                     setMessagingLimits(data)
                     setMessagingLimitsState('success')
                 }
-            })
-            .catch(() => {
-                if (!cancelled) setMessagingLimitsState('error')
-            })
+            } catch {
+                if (!cancelled) {
+                    setMessagingLimits(null)
+                    setMessagingLimitsState('error')
+                }
+            } finally {
+                if (!cancelled) refreshTimer = window.setTimeout(refresh, 60_000)
+            }
+        }
 
-        return () => { cancelled = true }
-    }, [campaign.wa_account_id])
+        refresh()
+        return () => {
+            cancelled = true
+            window.clearTimeout(refreshTimer)
+        }
+    }, [activeTab, campaign.wa_account_id])
 
     const fetchCampaignHistory = (silent = false) => {
         const isSilent = typeof silent === 'boolean' ? silent : false;
@@ -1607,129 +1616,84 @@ const renderLivePreview = () => {
                     <div className="rounded-2xl border border-gray-200 bg-white shadow-sm flex flex-col overflow-visible">
                         <div className="flex-1">
                         {currentStep === 1 && (
-                            <div className="grid gap-0 lg:grid-cols-[minmax(260px,0.8fr)_minmax(420px,1.2fr)] w-full">
-                                <div className="relative overflow-hidden bg-gradient-to-br from-[#eef6ff] via-[#e0e7ff] to-[#f3f4f6] p-6 md:p-8 lg:p-10 text-slate-800 rounded-t-2xl lg:rounded-t-none lg:rounded-l-2xl border-b border-gray-200 lg:border-b-0 lg:border-r flex flex-col justify-center min-h-[280px]">
-                                    {/* Muted decorative blurs */}
-                                    <div className="absolute top-0 right-0 -mr-20 -mt-20 w-60 h-60 rounded-full bg-blue-400/10 blur-3xl pointer-events-none"></div>
-                                    <div className="absolute bottom-0 left-0 -ml-20 -mb-20 w-60 h-60 rounded-full bg-indigo-400/10 blur-3xl pointer-events-none"></div>
-
-                                    <div className="relative z-10 flex h-full flex-col justify-center">
-                                        <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-white/70 backdrop-blur-md border border-white/80 text-indigo-650 shadow-sm">
-                                            <LayoutGrid className="h-5 w-5" />
-                                        </div>
-                                        <h3 className="mt-5 text-lg md:text-xl font-bold text-slate-800 tracking-tight">Campaign Setup</h3>
-                                        <p className="mt-2.5 text-xs md:text-sm text-slate-600 leading-relaxed font-medium">
-                                            Name your campaign, select a verified WhatsApp business account, and schedule your broadcast delivery.
-                                        </p>
-                                        <div className="mt-6 rounded-xl border border-white/60 bg-white/40 backdrop-blur-md p-4 text-xs text-slate-700 leading-relaxed font-semibold shadow-sm flex gap-2.5 items-start">
-                                            <ShieldCheck className="h-4 w-4 shrink-0 text-indigo-600 mt-0.5" />
-                                            <span>
-                                                Official Meta API connection is required. Templates must be pre-approved in the Meta WhatsApp Manager dashboard.
-                                            </span>
-                                        </div>
-                                    </div>
+                            <div className="grid w-full lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+                                <div className="rounded-t-2xl border-b border-gray-200 bg-slate-50 p-5 md:p-7 lg:rounded-l-2xl lg:rounded-tr-none lg:border-b-0 lg:border-r">
+                                    <h3 className="text-lg font-semibold tracking-tight text-slate-900">Campaign setup</h3>
+                                    <p className="mt-1 text-sm text-slate-600">Choose your sending number and when to send.</p>
                                 </div>
 
-                                <div className="space-y-4 md:space-y-5 p-4 md:p-6 lg:p-8">
-                                    <div>
-                                        <label className="mb-1.5 block text-xs md:text-sm font-semibold text-gray-800">Campaign Name <span className="text-red-500">*</span></label>
-                                        <input
-                                            type="text"
-                                            className="h-10 md:h-11 w-full rounded-lg border border-gray-300 bg-white px-3 text-xs md:text-sm text-gray-950 outline-none transition focus:border-[#0070d1] focus:ring-2 focus:ring-[#0070d1]/10"
-                                            placeholder="e.g. Summer Sale Announcement"
-                                            value={campaign.name}
-                                            onChange={e => setCampaign({ ...campaign, name: e.target.value })}
-                                        />
-                                    </div>
+                                <div className="min-w-0 space-y-5 p-5 md:p-7">
+                                    <div className="grid max-w-[560px] gap-4 sm:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+                                        <div>
+                                            <label htmlFor="broadcast-name" className="mb-1.5 block text-xs md:text-sm font-semibold text-gray-800">Campaign name <span className="text-red-500">*</span></label>
+                                            <input
+                                                id="broadcast-name"
+                                                type="text"
+                                                className="h-10 md:h-11 w-full rounded-lg border border-gray-300 bg-white px-3 text-xs md:text-sm text-gray-950 outline-none transition focus:border-[#0070d1] focus:ring-2 focus:ring-[#0070d1]/10"
+                                                placeholder="e.g. Summer Sale Announcement"
+                                                value={campaign.name}
+                                                onChange={e => setCampaign({ ...campaign, name: e.target.value })}
+                                            />
+                                        </div>
 
-                                    <div>
-                                        <label className="mb-1.5 block text-xs md:text-sm font-semibold text-gray-800">WhatsApp Account <span className="text-red-500">*</span></label>
-                                        {isLoading.accounts ? (
-                                            <div className="flex h-10 md:h-11 items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 text-xs md:text-sm text-gray-500"><Loader2 className="w-4 h-4 animate-spin" /> Loading accounts...</div>
-                                        ) : (
-                                            <div className="relative">
-                                                <select
-                                                    className="h-10 md:h-11 w-full appearance-none rounded-lg border border-gray-300 bg-white px-3 pr-10 text-xs md:text-sm text-gray-950 outline-none transition focus:border-[#0070d1] focus:ring-2 focus:ring-[#0070d1]/10"
-                                                    value={campaign.wa_account_id}
-                                                    onChange={e => setCampaign({ ...campaign, wa_account_id: e.target.value })}
-                                                >
-                                                    <option value="">Select an account</option>
-                                                    {waAccounts.filter(acc => acc.whatsapp_business_account_id).map(acc => (
-                                                        <option key={acc.id} value={acc.id}>
-                                                            {acc.display_phone_number || acc.name}
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                                            </div>
-                                        )}
-                                        <p className="mt-1.5 text-[10px] md:text-xs leading-normal text-gray-500">
-                                            An approved template and an official Meta API account are required.
-                                        </p>
-                                        {selectedWaAccount && (
-                                            <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-                                                <Check className="h-3.5 w-3.5" /> Meta API account ready
-                                            </p>
-                                        )}
-                                    </div>
-
-                                    <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-                                        <div className="flex items-center justify-between gap-3 border-b border-gray-100 px-4 py-3">
-                                            <div>
-                                                <div className="flex items-center gap-1.5 text-sm font-semibold text-gray-950">
-                                                    Messaging limits
-                                                    <span title="Live data fetched from the connected Meta account"><Info className="h-3.5 w-3.5 text-gray-400" /></span>
+                                        <div>
+                                            <label htmlFor="broadcast-account" className="mb-1.5 block text-xs md:text-sm font-semibold text-gray-800">WhatsApp account <span className="text-red-500">*</span></label>
+                                            {isAccountsLoading && !waAccounts.length ? (
+                                                <div className="flex h-10 w-full max-w-64 items-center md:h-11 gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 text-xs md:text-sm text-gray-500"><Loader2 className="w-4 h-4 animate-spin" /> Loading accounts...</div>
+                                            ) : (
+                                                <div className="relative w-full max-w-64">
+                                                    <select
+                                                        id="broadcast-account"
+                                                        className="h-10 md:h-11 w-full appearance-none rounded-lg border border-gray-300 bg-white px-3 pr-10 text-xs md:text-sm text-gray-950 outline-none transition focus:border-[#0070d1] focus:ring-2 focus:ring-[#0070d1]/10"
+                                                        value={campaign.wa_account_id}
+                                                        onChange={e => setCampaign({ ...campaign, wa_account_id: e.target.value })}
+                                                    >
+                                                        <option value="">Select an account</option>
+                                                        {waAccounts.filter(acc => acc.whatsapp_business_account_id).map(acc => (
+                                                            <option key={acc.id} value={acc.id}>
+                                                                {acc.display_phone_number || acc.name}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                    <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
                                                 </div>
-                                                <p className="mt-0.5 text-[10px] text-gray-500">
-                                                    {!selectedWaAccount ? 'Select an account to view limits' : messagingLimits?.fetched_at ? `Updated ${format(new Date(messagingLimits.fetched_at), 'MMM d, h:mm a')}` : 'Loading live Meta account data'}
-                                                </p>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <section className="rounded-xl border border-gray-200" aria-label="WhatsApp messaging limits">
+                                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-gray-200 px-4 py-2">
+                                            <div className="flex items-center gap-1">
+                                                <h4 className="text-sm font-semibold text-slate-900">Messaging limits</h4>
                                             </div>
-                                            {selectedWaAccount && messagingLimits?.quality_rating && (
-                                                <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[9px] font-semibold ${messagingLimits.quality_rating === 'GREEN' ? 'bg-emerald-50 text-emerald-700' : messagingLimits.quality_rating === 'YELLOW' ? 'bg-amber-50 text-amber-700' : 'bg-rose-50 text-rose-700'}`}>
-                                                    <ShieldCheck className="h-3 w-3" /> {messagingLimits.quality_rating} quality
+                                            {selectedWaAccount && messagingLimits && (
+                                                <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${messagingLimits.quality_rating === 'GREEN' ? 'bg-emerald-50 text-emerald-800' : messagingLimits.quality_rating === 'YELLOW' ? 'bg-amber-50 text-amber-800' : messagingLimits.quality_rating === 'RED' ? 'bg-rose-50 text-rose-800' : 'bg-slate-100 text-slate-600'}`}>
+                                                    <ShieldCheck className="h-3.5 w-3.5" />
+                                                    {messagingLimits.quality_rating ? `${messagingLimits.quality_rating[0]}${messagingLimits.quality_rating.slice(1).toLowerCase()} number quality` : 'Quality unavailable'}
                                                 </span>
                                             )}
                                         </div>
-
-                                        {!selectedWaAccount ? (
-                                            <div className="flex h-[176px] flex-col items-center justify-center gap-2 text-xs text-gray-400 bg-gray-50/30">
-                                                <Info className="h-6 w-6 opacity-30 mb-1" />
-                                                <p>Select a WhatsApp account to view its Meta messaging limits.</p>
-                                            </div>
-                                        ) : messagingLimitsState === 'loading' || !messagingLimits ? (
-                                            <div className="flex h-[176px] items-center justify-center gap-2 text-xs text-gray-500 bg-gray-50/30">
-                                                <Loader2 className="h-5 w-5 animate-spin" /> Fetching from Meta...
-                                            </div>
-                                        ) : messagingLimitsState === 'error' ? (
-                                            <div className="flex h-[176px] items-center justify-center p-4 bg-gray-50/30">
-                                                <div className="w-full rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-xs text-amber-800 text-center">
-                                                    Live messaging limit is unavailable. Reconnect or check this account’s Meta permissions.
-                                                </div>
-                                            </div>
+                                        {!selectedWaAccount || !messagingLimits ? (
+                                            <p className="flex items-center gap-2 px-4 py-4 text-sm text-slate-600" role="status">
+                                                {messagingLimitsState === 'loading' && <Loader2 className="h-4 w-4 animate-spin" />}
+                                                {!selectedWaAccount ? 'Select a WhatsApp account.' : messagingLimitsState === 'loading' ? 'Fetching from Meta…' : 'Messaging limits are unavailable.'}
+                                            </p>
                                         ) : (
-                                            <div className="p-4 min-h-[176px] flex flex-col justify-center">
-                                                <div className="grid grid-cols-5 overflow-hidden rounded-lg border border-gray-200">
-                                                    {MESSAGING_TIERS.map((tier) => {
-                                                        const isCurrent = isCurrentTier(tier, messagingLimits?.messaging_limit_tier)
-                                                        return (
-                                                            <div key={tier.value} className={`flex min-h-16 flex-col items-center justify-center border-r border-gray-200 px-1 text-center last:border-r-0 ${isCurrent ? 'bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-300' : 'bg-gray-50 text-gray-400'}`}>
-                                                                {isCurrent && <span className="mb-1 rounded-full bg-blue-600 px-2 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-white">Current</span>}
-                                                                <span className={`text-[9px] sm:text-[10px] ${isCurrent ? 'font-bold' : 'font-medium'}`}>{tier.label}</span>
-                                                            </div>
-                                                        )
-                                                    })}
-                                                </div>
-                                                <div className="mt-3 flex items-start gap-2 rounded-lg bg-gray-50 px-3 py-2.5">
-                                                    <TrendingUp className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
-                                                    <div className="flex flex-col gap-1">
-                                                        <p className="text-[10px] leading-4 text-gray-600">
-                                                            Current limit: <strong className="text-gray-900">{getMessagingTierLabel(messagingLimits.messaging_limit_tier)}</strong> business-initiated conversations in a rolling 24-hour period.
-                                                        </p>
-                                                        <p className="text-[10px] leading-4 text-gray-500">
-                                                            <strong className="font-medium text-gray-700">To increase limit:</strong> Maintain a Green quality rating and message more unique customers with high-quality content over 7 days.
-                                                        </p>
-                                                    </div>
-                                                </div>
+                                            <div className="px-4 py-3">
+                                                <p className="mb-3 text-xs font-medium text-slate-600">Last 24 hours</p>
+                                                <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+                                                    {[
+                                                        ['Meta limit', getMessagingTierLabel(messagingLimits.messaging_limit_tier)],
+                                                        ['Estimated usage', messagingLimits.portfolio_usage?.has_observations ? messagingLimits.portfolio_usage.estimated_used.toLocaleString() : null],
+                                                        ['Broadcasts accepted', messagingLimits.broadcast_usage?.submitted.toLocaleString()],
+                                                        ['Broadcasts delivered', messagingLimits.broadcast_usage?.delivered.toLocaleString()],
+                                                    ].map(([label, value]) => (
+                                                        <div key={label} className="min-w-0">
+                                                            <dt className="text-xs leading-4 text-slate-600">{label}</dt>
+                                                            <dd className={`mt-1 font-semibold leading-6 ${value == null ? 'text-xs text-slate-600' : 'text-lg tabular-nums text-slate-900'}`}>{value ?? (label === 'Estimated usage' && messagingLimits.portfolio_usage ? 'Awaiting data' : 'Unavailable')}</dd>
+                                                        </div>
+                                                    ))}
+                                                </dl>
                                             </div>
                                         )}
                                     </section>
@@ -1773,19 +1737,16 @@ const renderLivePreview = () => {
 
                         {currentStep === 2 && (
                             <div data-tour="broadcast-recipients" className="p-4 sm:p-6 lg:p-8">
-                                <div className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+                                <div className="mb-5">
                                     <div>
-                                        <h2 className="text-xl font-semibold text-gray-950">Select Audience</h2>
-                                        <p className="mt-1 text-sm text-gray-500">Choose exactly who should receive this broadcast.</p>
-                                    </div>
-                                    <div className={`rounded-full border px-3 py-1 text-sm font-semibold transition-all ${selectedContactKeys ? 'border-emerald-200 bg-emerald-50 text-emerald-700 shadow-sm' : 'border-gray-200 bg-gray-50 text-gray-700'}`}>
-                                        {filteredContacts.length} recipients selected
+                                        <h2 className="text-xl font-semibold text-gray-950">Select audience</h2>
+                                        <p className="mt-1 text-sm text-gray-500">Choose contacts or upload a CSV.</p>
                                     </div>
                                 </div>
 
-                                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                                <div className="grid gap-3 md:grid-cols-3">
                                     <label className={`
-                                        relative flex cursor-pointer rounded-lg border p-4 focus:outline-none transition-colors
+                                        flex min-w-0 cursor-pointer items-start gap-2 rounded-lg border px-4 py-3 transition-colors focus-within:ring-2 focus-within:ring-blue-500 focus-within:ring-offset-2
                                         ${campaign.audience_type === 'saved' ? 'border-[#0070d1] bg-[#eef7ff] ring-1 ring-[#0070d1]/20' : 'border-gray-200 bg-white hover:bg-gray-50'}
                                     `}>
                                         <input
@@ -1797,7 +1758,7 @@ const renderLivePreview = () => {
                                         />
                                         <span className="flex flex-1">
                                             <span className="flex flex-col">
-                                                <span className="block text-sm font-semibold text-gray-950">Saved Contacts Only <span className="ml-2 inline-flex items-center rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-[#0064b7] ring-1 ring-[#cfe5fb]">Recommended</span></span>
+                                                <span className="block text-sm font-semibold text-gray-950">Saved contacts</span>
                                                 <span className="mt-1 flex items-center text-sm text-gray-500">
                                                     <Users className="h-4 w-4 mr-1" />
                                                     {isLoading.contacts ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : null}
@@ -1805,11 +1766,11 @@ const renderLivePreview = () => {
                                                 </span>
                                             </span>
                                         </span>
-                                        <Check className={`h-5 w-5 ${campaign.audience_type === 'saved' ? 'text-[#0070d1]' : 'invisible'}`} />
+                                        <Check className={`h-4 w-4 shrink-0 ${campaign.audience_type === 'saved' ? 'text-[#0070d1]' : 'invisible'}`} />
                                     </label>
 
                                     <label className={`
-                                        relative flex cursor-pointer rounded-lg border p-4 focus:outline-none transition-colors
+                                        flex min-w-0 cursor-pointer items-start gap-2 rounded-lg border px-4 py-3 transition-colors focus-within:ring-2 focus-within:ring-blue-500 focus-within:ring-offset-2
                                         ${campaign.audience_type === 'all' ? 'border-[#0070d1] bg-[#eef7ff] ring-1 ring-[#0070d1]/20' : 'border-gray-200 bg-white hover:bg-gray-50'}
                                     `}>
                                         <input
@@ -1821,19 +1782,19 @@ const renderLivePreview = () => {
                                         />
                                         <span className="flex flex-1">
                                             <span className="flex flex-col">
-                                                <span className="block text-sm font-semibold text-gray-950">All Contacts <span className="text-xs font-normal text-gray-400">(includes synced)</span></span>
+                                                <span className="block text-sm font-semibold text-gray-950">All contacts</span>
                                                 <span className="mt-1 flex items-center text-sm text-gray-500">
                                                     <Users className="h-4 w-4 mr-1" />
                                                     {isLoading.contacts ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : null}
-                                                    {contacts.length} total contacts
+                                                    {contacts.length} contacts, including synced
                                                 </span>
                                             </span>
                                         </span>
-                                        <Check className={`h-5 w-5 ${campaign.audience_type === 'all' ? 'text-[#0070d1]' : 'invisible'}`} />
+                                        <Check className={`h-4 w-4 shrink-0 ${campaign.audience_type === 'all' ? 'text-[#0070d1]' : 'invisible'}`} />
                                     </label>
 
                                     <label className={`
-                                        relative flex cursor-pointer rounded-lg border p-4 focus:outline-none transition-colors
+                                        flex min-w-0 cursor-pointer items-start gap-2 rounded-lg border px-4 py-3 transition-colors focus-within:ring-2 focus-within:ring-blue-500 focus-within:ring-offset-2
                                         ${campaign.audience_type === 'CSV_UPLOAD' ? 'border-[#0070d1] bg-[#eef7ff] ring-1 ring-[#0070d1]/20' : 'border-gray-200 bg-white hover:bg-gray-50'}
                                     `}>
                                         <input
@@ -1845,14 +1806,14 @@ const renderLivePreview = () => {
                                         />
                                         <span className="flex flex-1">
                                             <span className="flex flex-col">
-                                                <span className="block text-sm font-semibold text-gray-950">Upload CSV File</span>
+                                                <span className="block text-sm font-semibold text-gray-950">Upload CSV</span>
                                                 <span className="mt-1 flex items-center text-sm text-gray-500">
                                                     <FileText className="h-4 w-4 mr-1" />
-                                                    {csvData ? `${csvData.length} contacts loaded` : 'Custom File Upload'}
+                                                    {csvData ? `${csvData.length} contacts loaded` : 'Import contacts from a file'}
                                                 </span>
                                             </span>
                                         </span>
-                                        <Check className={`h-5 w-5 ${campaign.audience_type === 'CSV_UPLOAD' ? 'text-[#0070d1]' : 'invisible'}`} />
+                                        <Check className={`h-4 w-4 shrink-0 ${campaign.audience_type === 'CSV_UPLOAD' ? 'text-[#0070d1]' : 'invisible'}`} />
                                     </label>
 
                                     {isLoading.tags ? (
@@ -1863,7 +1824,7 @@ const renderLivePreview = () => {
                                         const tagCount = contacts.filter(c => Array.isArray(c.tags) && c.tags.includes(tag)).length;
                                         return (
                                             <label key={tag} className={`
-                                                relative flex cursor-pointer rounded-lg border p-4 focus:outline-none transition-colors
+                                                flex min-w-0 cursor-pointer items-start gap-2 rounded-lg border px-4 py-3 transition-colors focus-within:ring-2 focus-within:ring-blue-500 focus-within:ring-offset-2
                                                 ${campaign.audience_type === 'tag' && campaign.audience_tag === tag ? 'border-[#0070d1] bg-[#eef7ff] ring-1 ring-[#0070d1]/20' : 'border-gray-200 bg-white hover:bg-gray-50'}
                                             `}>
                                                 <input
@@ -1882,13 +1843,13 @@ const renderLivePreview = () => {
                                                         </span>
                                                     </span>
                                                 </span>
-                                                <Check className={`h-5 w-5 ${campaign.audience_type === 'tag' && campaign.audience_tag === tag ? 'text-[#0070d1]' : 'invisible'}`} />
+                                                <Check className={`h-4 w-4 shrink-0 ${campaign.audience_type === 'tag' && campaign.audience_tag === tag ? 'text-[#0070d1]' : 'invisible'}`} />
                                             </label>
                                         )
                                     })}
 
                                     {campaign.audience_type === 'CSV_UPLOAD' && (
-                                        <div className="mt-2 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 p-6 text-center transition-colors hover:border-[#0070d1] lg:col-span-2">
+                                        <div className="mt-2 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 p-6 text-center transition-colors hover:border-[#0070d1] md:col-span-3">
                                             <input type="file" accept=".csv" className="hidden" id="csv-upload" onChange={handleFileUpload} />
                                             <label htmlFor="csv-upload" className="cursor-pointer">
                                                 <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#eef7ff] text-[#0064b7]">
@@ -1906,61 +1867,45 @@ const renderLivePreview = () => {
                                     )}
                                 </div>
 
-                                <div className="mt-6 rounded-xl border border-gray-200 bg-gray-50 shadow-sm overflow-visible">
-                                    <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-4 py-3 bg-white rounded-t-xl">
-                                        <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-1.5">
-                                            <Users className="w-4 h-4 text-gray-400" />
-                                            Preview Audience
-                                        </h3>
-                                        <div className="flex items-center gap-2">
-                                            {selectedContactKeys && (
-                                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-100/60 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                                                    Customized
-                                                </span>
-                                            )}
-                                            {baseAudienceContacts.length > 0 && (
-                                                <div className="relative group flex items-center">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            const keysSet = new Set(filteredContacts.map(getContactKey));
-                                                            setTempSelectedKeys(keysSet);
-                                                            setPopupSearch('');
-                                                            setPopupFilter('all');
-                                                            setIsContactsPopupOpen(true);
-                                                        }}
-                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-indigo-700 hover:text-white bg-indigo-50 hover:bg-indigo-600 border border-indigo-100/80 hover:border-indigo-600 rounded-lg shadow-sm transition-all duration-200"
-                                                    >
-                                                        <Users className="w-3.5 h-3.5" />
-                                                        Customize List
-                                                    </button>
-                                                    <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:flex flex-col items-center pointer-events-none z-30">
-                                                        <div className="bg-gray-900 text-white text-[10px] font-medium px-2.5 py-1.5 rounded-lg shadow-lg whitespace-nowrap border border-gray-800">
-                                                            Select or deselect specific contacts for this broadcast
-                                                        </div>
-                                                        <div className="w-1.5 h-1.5 bg-gray-900 rotate-45 -mt-1 border-r border-b border-gray-800"></div>
-                                                    </div>
-                                                </div>
-                                            )}
-                                            <span className="rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-gray-600 ring-1 ring-gray-200">{filteredContacts.length} contacts</span>
+                                <div className="mt-5 overflow-hidden rounded-xl border border-gray-200 bg-white">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-4 py-3">
+                                        <div>
+                                            <h3 className="text-sm font-semibold text-gray-900">Audience preview</h3>
+                                            <p className="text-xs text-slate-600" aria-live="polite">
+                                                {filteredContacts.length.toLocaleString()} {filteredContacts.length === 1 ? 'recipient' : 'recipients'} selected
+                                                {selectedContactKeys && ' · Customized'}
+                                            </p>
                                         </div>
-                                    </div>
-                                    <div className="space-y-2 p-4">
-                                        {filteredContacts.slice(0, 5).map((c, i) => (
-                                            <div key={c.id || i} className="flex items-center justify-between gap-4 rounded-lg bg-white px-3 py-2 text-sm ring-1 ring-gray-100">
-                                                <span className="truncate font-semibold text-gray-900">{c.custom_name || c.name || 'Unknown'}</span>
-                                                <span className="shrink-0 font-mono text-xs text-gray-500">{c.phone || c.wa_id}</span>
-                                            </div>
-                                        ))}
-                                        {filteredContacts.length > 5 && (
-                                            <div className="text-sm text-gray-400 pt-2 border-t border-gray-200 text-center">
-                                                and {filteredContacts.length - 5} more...
-                                            </div>
-                                        )}
-                                        {filteredContacts.length === 0 && (
-                                            <div className="text-sm text-gray-400 text-center py-4">No contacts to display</div>
+                                        {baseAudienceContacts.length > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setTempSelectedKeys(new Set(filteredContacts.map(getContactKey)));
+                                                    setPopupSearch('');
+                                                    setPopupFilter('all');
+                                                    setIsContactsPopupOpen(true);
+                                                }}
+                                                className="rounded-lg border border-gray-200 px-3 py-2 text-xs font-semibold text-[#0064b7] hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600"
+                                            >
+                                                Customize list
+                                            </button>
                                         )}
                                     </div>
+                                    {filteredContacts.length > 0 ? (
+                                        <ul className="divide-y divide-gray-100">
+                                            {filteredContacts.slice(0, 5).map((contact, index) => (
+                                                <li key={contact.id || index} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-2.5 text-sm">
+                                                    <span className="min-w-0 truncate font-medium text-gray-900">{contact.custom_name || contact.name || 'Unknown'}</span>
+                                                    <span className="text-xs tabular-nums text-slate-600">{contact.phone || contact.wa_id}</span>
+                                                </li>
+                                            ))}
+                                            {filteredContacts.length > 5 && (
+                                                <li className="px-4 py-2.5 text-xs text-slate-600">+{(filteredContacts.length - 5).toLocaleString()} more recipients</li>
+                                            )}
+                                        </ul>
+                                    ) : (
+                                        <p className="px-4 py-5 text-sm text-slate-600">{isLoading.contacts ? 'Loading contacts…' : campaign.audience_type === 'CSV_UPLOAD' && !csvData ? 'Upload a CSV to preview recipients.' : 'No recipients selected.'}</p>
+                                    )}
                                 </div>
 
                                 {/* Custom contacts selection popup modal */}
@@ -2693,6 +2638,34 @@ const renderLivePreview = () => {
                             )}
                         </div>
                     </div>
+                    {currentStep === 1 && (
+                        <section aria-labelledby="broadcast-limit-details" className="rounded-2xl border border-slate-200 bg-white px-5 py-5 md:px-7">
+                            <h3 id="broadcast-limit-details" className="text-sm font-semibold text-slate-900">WhatsApp messaging limit details</h3>
+                            <div className="mt-4 grid gap-5 text-sm leading-6 text-slate-600 md:grid-cols-2">
+                                <div className="space-y-2">
+                                    <p><strong className="text-slate-900">Campaign requirements.</strong> Use a connected Meta account and an approved template.</p>
+                                    <p><strong className="text-slate-900">Rolling 24-hour limit.</strong> Meta counts unique recipients reached outside their service window across the business portfolio.</p>
+                                    <p><strong className="text-slate-900">Estimated usage.</strong> Includes eligible deliveries observed from CRM and WhatsAppPilot. Webhook coverage may be partial.</p>
+                                    <p><strong className="text-slate-900">Accepted and delivered.</strong> These counts cover broadcasts for the selected number.</p>
+                                </div>
+                                <div className="space-y-2">
+                                    <h4 className="font-semibold text-slate-900">How to increase your limit</h4>
+                                    <p>To reach 2,000, verify your business with Meta or your onboarding partner, or deliver high-quality templates to 2,000 unique recipients outside service windows in 30 days.</p>
+                                    <p>From 2,000 onwards, Meta checks quality and whether you used at least half your current limit in the past 7 days.</p>
+                                    {messagingLimits?.portfolio_usage?.unclassified > 0 && (
+                                        <p>{messagingLimits.portfolio_usage.unclassified.toLocaleString()} deliveries await matching send receipts.</p>
+                                    )}
+                                    {messagingLimits?.fetched_at && (
+                                        <p className="text-xs">Meta last checked {format(new Date(messagingLimits.fetched_at), 'MMM d, h:mm a')}.</p>
+                                    )}
+                                    <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs font-semibold text-blue-700">
+                                        <a className="underline underline-offset-2" href="https://business.facebook.com/wa/manage/home/" target="_blank" rel="noreferrer">Open WhatsApp Manager</a>
+                                        <button type="button" onClick={() => setActiveTab('history')} className="underline underline-offset-2">View campaign history</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                    )}
                 </div>
             )}
             
