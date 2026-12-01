@@ -45,6 +45,7 @@ export const corsOrigins = [
     ...(publicBaseUrl ? [publicBaseUrl] : []),
     "https://w.getaipilot.in",
     "https://wb.getaipilot.in",
+    "https://getaipilot.online",
     "https://mail.getaipilot.in",
     ...extraCorsOrigins
 ];
