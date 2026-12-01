@@ -23,6 +23,25 @@ function safeMetaUrlForLog(rawUrl: string) {
     }
 }
 
+export async function fetchMetaMessagingLimits(phoneNumberId: string, token: string) {
+    const version = process.env.META_GRAPH_VERSION || process.env.META_API_VERSION || GRAPH_API_VERSION;
+    const fields = 'display_phone_number,verified_name,quality_rating,whatsapp_business_manager_messaging_limit,code_verification_status';
+    const response = await fetch(`https://graph.facebook.com/${version}/${encodeURIComponent(phoneNumberId)}?fields=${fields}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error(`Meta messaging limits request failed (${response.status})`);
+    return response.json();
+}
+
+export function parseMetaMessagingLimit(tier: unknown): number | null {
+    if (tier === 'TIER_UNLIMITED') return Infinity;
+    const match = typeof tier === 'string' && /^TIER_(\d+)(K)?$/.exec(tier);
+    if (!match) return null;
+    const limit = Number(match[1]) * (match[2] ? 1000 : 1);
+    return Number.isSafeInteger(limit) && limit > 0 ? limit : null;
+}
+
 export async function fetchWithMetaBackoff(url: string, init?: RequestInit, maxRetries = 3): Promise<Response> {
     let attempt = 0;
     while (attempt <= maxRetries) {

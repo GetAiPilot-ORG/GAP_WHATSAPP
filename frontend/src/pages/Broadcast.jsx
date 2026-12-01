@@ -1,3 +1,4 @@
+import { Listbox, ListboxButton, ListboxOption, ListboxOptions } from "@headlessui/react";
 import { TemplateQuickReplyCoverage } from "../components/flow-builder/QuickReplyTriggers";
 import InfoHelp from '../components/InfoHelp'
 import React, { useState, useEffect, useRef, useMemo } from 'react'
@@ -20,6 +21,141 @@ const STEPS = [
     { id: 4, name: 'Review', icon: Check },
 ]
 
+function CampaignDeliveryCounts({ campaign, summary }) {
+    if (campaign.schema_version < 2 && !summary) {
+        return <span className="text-xs tabular-nums text-slate-600">{(campaign.results?.length ?? campaign.total_contacts ?? 0).toLocaleString()} recipients</span>;
+    }
+
+    const counts = summary ? [
+        [summary.delivered, 'delivered', 'text-emerald-800'],
+        [summary.failed, 'failed', 'text-rose-700'],
+        ...(summary.unconfirmed > 0 ? [[summary.unconfirmed, 'unconfirmed', 'text-slate-600']] : []),
+    ] : [
+        [campaign.accepted_count ?? campaign.sent_count ?? 0, 'accepted', 'text-slate-600'],
+        [campaign.delivered_count ?? 0, 'delivered', 'text-emerald-800'],
+        ...(campaign.read_count > 0 ? [[campaign.read_count, 'read', 'text-emerald-800']] : []),
+        [campaign.failed_count ?? 0, 'failed', 'text-rose-700'],
+    ];
+
+    return (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
+            {counts.map(([value, label, color]) => (
+                <span key={label} className={`whitespace-nowrap ${color}`}><strong>{value.toLocaleString()}</strong> {label}</span>
+            ))}
+        </div>
+    );
+}
+
+function RecipientReportPagination({ report, onPage }) {
+    const pagination = report?.pagination;
+    if (!pagination?.total) return null;
+    const { page, page_size: pageSize, total } = pagination;
+    const first = (page - 1) * pageSize + 1;
+    const last = Math.min(page * pageSize, total);
+
+    return (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 text-xs text-slate-600">
+            <span aria-live="polite" className="tabular-nums">Showing {first}–{last} of {total.toLocaleString()} recipients</span>
+            {total > pageSize && (
+                <div className="flex gap-2">
+                    <button type="button" disabled={report.loading || page <= 1} onClick={() => onPage(page - 1)} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-40">Previous</button>
+                    <button type="button" disabled={report.loading || last >= total} onClick={() => onPage(page + 1)} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-40">Next</button>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function RecipientSpending({ recipient }) {
+    const { billing_status: status, settled_paise: settled, refunded_paise: refunded, reserved_paise: reserved } = recipient;
+    const net = Math.max(0, Number(settled || 0) - Number(refunded || 0));
+    let label = 'Spending unavailable';
+
+    if (status === 'refunded' && Number(refunded) > 0) label = `${formatINRFromPaise(refunded)} refunded`;
+    else if (status === 'charged' || status === 'settled') label = `${formatINRFromPaise(net)} charged`;
+    else if (status === 'reserved') label = `${formatINRFromPaise(reserved)} reserved`;
+    else if (status === 'free' || status === 'released') label = 'No charge';
+    else if (status === 'pending' || status === 'estimated') label = 'Billing pending';
+
+    return <span className="whitespace-nowrap text-xs font-medium tabular-nums text-slate-700">{label}</span>;
+}
+
+function CampaignRecipientReport({ report, onPage, onFilter }) {
+    const summary = report?.summary;
+
+    return (
+        <section aria-label="Delivery report" aria-busy={Boolean(report?.loading)} className="grid w-full gap-4 xl:grid-cols-[minmax(0,900px)_minmax(188px,220px)]">
+            <aside className="rounded-xl border border-slate-200 bg-white p-3.5 xl:col-start-2 xl:row-start-1 xl:self-start">
+                <h4 className="text-sm font-semibold text-slate-900">Campaign breakdown</h4>
+                {summary ? (
+                    <>
+                        <p className="mt-3 flex justify-between gap-2 px-2 text-xs text-emerald-800">
+                            <span>Delivered</span><strong className="tabular-nums">{summary.delivered.toLocaleString()}</strong>
+                        </p>
+                        <div className="mt-1 space-y-0.5">
+                            {[
+                                ['failed', 'Failed', summary.failed],
+                                ['unconfirmed', 'Unconfirmed', summary.unconfirmed],
+                            ].map(([filter, label, count]) => (
+                                <button key={filter} type="button" disabled={report.loading} aria-pressed={report.filter === filter}
+                                    onClick={() => onFilter(report.filter === filter ? 'all' : filter)}
+                                    className={`flex w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs focus-visible:outline-2 focus-visible:outline-blue-600 ${report.filter === filter ? 'bg-blue-50 font-medium text-blue-800' : 'text-slate-700 hover:bg-slate-50'}`}>
+                                    <span>{label}</span><strong className="tabular-nums">{count.toLocaleString()}</strong>
+                                </button>
+                            ))}
+                        </div>
+                        <dl className="mt-3 space-y-1.5 border-t border-slate-200 px-2 pt-3 text-xs text-slate-600">
+                            <div className="flex justify-between gap-2"><dt>Net charged</dt><dd className="font-semibold tabular-nums text-slate-900">{formatINRFromPaise(summary.charged_paise)}</dd></div>
+                            <div className="flex justify-between gap-2"><dt>Refunded</dt><dd className="font-semibold tabular-nums text-slate-900">{formatINRFromPaise(summary.refunded_paise)}</dd></div>
+                        </dl>
+                    </>
+                ) : <p className="mt-2 text-xs text-slate-600">{report?.loading ? 'Loading totals…' : 'Totals unavailable'}</p>}
+            </aside>
+            <div className="min-w-0 xl:col-start-1 xl:row-start-1">
+                <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                    <h4 className="text-sm font-semibold text-slate-900">Delivery report</h4>
+                    {report?.filter && report.filter !== 'all' && (
+                        <button type="button" disabled={report.loading} onClick={() => onFilter('all')} className="text-xs font-semibold text-blue-700 disabled:opacity-50">Show all recipients</button>
+                    )}
+                </div>
+            {report?.error ? (
+                <p role="alert" className="rounded-xl bg-white px-4 py-3 text-sm text-rose-700">{report.error}</p>
+            ) : report?.recipients?.length ? (
+                <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,23rem),1fr))] gap-x-3 gap-y-2">
+                    {report.recipients.map(row => {
+                        const confirmed = ['delivered', 'read'].includes(row.status);
+                        const failed = row.status === 'failed';
+                        const status = ['sent', 'accepted'].includes(row.status) ? 'Unconfirmed' : row.status || 'Unknown';
+
+                        return (
+                            <li key={row.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-xl bg-white px-3.5 py-2.5 ring-1 ring-inset ring-slate-200/80">
+                                <div className="min-w-0">
+                                    <p className="break-words text-sm font-medium leading-5 text-slate-900">{row.contact_name || 'Unknown recipient'}</p>
+                                    {row.normalized_phone && <p className="text-xs leading-5 tabular-nums text-slate-600">{row.normalized_phone}</p>}
+                                </div>
+                                <div className="text-right leading-5">
+                                    <p className={`text-xs font-semibold capitalize ${confirmed ? 'text-emerald-800' : failed ? 'text-rose-700' : 'text-slate-600'}`}>{status}</p>
+                                    <RecipientSpending recipient={row} />
+                                </div>
+                                {failed && row.error_message && (
+                                    <p className="col-span-full break-words border-t border-slate-100 pt-1 text-xs leading-5 text-slate-600">{row.error_message.split(' | ')[0]}</p>
+                                )}
+                            </li>
+                        );
+                    })}
+                </ul>
+            ) : (
+                <p role="status" className="flex items-center gap-2 rounded-xl bg-white px-4 py-3 text-sm text-slate-600">
+                    {report?.loading && <Loader2 className="size-4 animate-spin" />}
+                    {report?.loading ? 'Loading recipients…' : report?.filter && report.filter !== 'all' ? 'No recipients match this filter.' : 'No recipient records.'}
+                </p>
+            )}
+            <RecipientReportPagination report={report} onPage={onPage} />
+            </div>
+        </section>
+    );
+}
+
 function parseVars(components) {
     const body = components?.find(c => c.type === 'BODY')?.text || ''
     const vars = []
@@ -37,14 +173,7 @@ function parseVars(components) {
     return vars
 }
 
-function getTemplateComponentSummary(components = []) {
-    const header = components.find(c => c.type === 'HEADER')
-    const buttons = components.find(c => c.type === 'BUTTONS')?.buttons || []
-    const parts = []
-    if (header?.format) parts.push(`${String(header.format).toLowerCase()} header`)
-    if (buttons.length) parts.push(`${buttons.length} button${buttons.length > 1 ? 's' : ''}`)
-    return parts.length ? parts.join(' · ') : 'Body only'
-}
+
 
 function cleanTemplateMapping(mapping = {}) {
     return Object.fromEntries(
@@ -214,7 +343,6 @@ export default function Broadcast({ defaultTab = 'new' }) {
     const [billingEstimate, setBillingEstimate] = useState(null)
     const [isEstimating, setIsEstimating] = useState(false)
     const [estimateError, setEstimateError] = useState('')
-    const [isMobilePreviewOpen, setIsMobilePreviewOpen] = useState(false)
     const [broadcastAgainCamp, setBroadcastAgainCamp] = useState(null)
     const visibleCampaigns = campaignsList.filter(item => {
         const matchesSearch = !historySearch.trim() ||
@@ -300,9 +428,20 @@ export default function Broadcast({ defaultTab = 'new' }) {
         setSelectedContactKeys(null);
     }, [campaign.audience_type, campaign.audience_tag, csvData]);
 
-    const getContactKey = (c) => c.id || c.phone || c.wa_id;
+    const getContactKey = (contact) => {
+        const raw = String(contact.phone || contact.wa_id || '').trim();
+        if (raw.includes('@') && !/@(?:s\.whatsapp\.net|c\.us)$/i.test(raw)) return null;
+        const digits = raw.split('@')[0].replace(/:\d+$/, '').replace(/\D+/g, '');
+        if (digits.length === 10) return `91${digits}`;
+        return digits.length >= 8 && digits.length <= 15 ? digits : null;
+    };
 
-    const baseAudienceContacts = campaign.audience_type === 'CSV_UPLOAD'
+    const tierLabel = messagingLimits?.accountId === campaign.wa_account_id
+        ? getMessagingTierLabel(messagingLimits?.messaging_limit_tier)
+        : null;
+    const audienceLimit = tierLabel && tierLabel !== 'Unlimited' ? Number(tierLabel.replaceAll(',', '')) : Infinity;
+
+    const audienceContacts = campaign.audience_type === 'CSV_UPLOAD'
         ? (csvData || [])
         : campaign.audience_type === 'tag' && campaign.audience_tag
             ? contacts.filter(c => Array.isArray(c.tags) && c.tags.includes(campaign.audience_tag))
@@ -310,9 +449,19 @@ export default function Broadcast({ defaultTab = 'new' }) {
                 ? contacts.filter(c => c.saved_at != null)
                 : contacts;
 
+    const uniqueContacts = new Map();
+    for (const contact of audienceContacts) {
+        const key = getContactKey(contact);
+        if (key && !uniqueContacts.has(key)) uniqueContacts.set(key, contact);
+    }
+    const baseAudienceContacts = Array.from(uniqueContacts.values());
+
     const filteredContacts = selectedContactKeys
         ? baseAudienceContacts.filter(c => selectedContactKeys.has(getContactKey(c)))
         : baseAudienceContacts;
+
+    const audienceOverLimit = filteredContacts.length > audienceLimit;
+    const audienceLimitMessage = `Choose up to ${audienceLimit.toLocaleString()} unique recipients for this broadcast.`;
 
     const visibleFilteredContacts = baseAudienceContacts.filter(c => {
         // Search filter
@@ -331,6 +480,11 @@ export default function Broadcast({ defaultTab = 'new' }) {
         
         return matchesSearch && matchesTab;
     });
+    const visibleSelectionComplete = visibleFilteredContacts.length > 0 && (
+        visibleFilteredContacts.every(contact => tempSelectedKeys.has(getContactKey(contact)))
+        || (tempSelectedKeys.size >= audienceLimit && visibleFilteredContacts.some(contact => tempSelectedKeys.has(getContactKey(contact))))
+    );
+
 
     const availableCustomFields = useMemo(() => {
         const pool = [...(contacts || []), ...(filteredContacts || []), ...(csvData || [])];
@@ -425,7 +579,7 @@ export default function Broadcast({ defaultTab = 'new' }) {
                 if (!response.ok) throw new Error('Could not load messaging limits')
                 const data = await response.json()
                 if (!cancelled) {
-                    setMessagingLimits(data)
+                    setMessagingLimits({ ...data, accountId: campaign.wa_account_id })
                     setMessagingLimitsState('success')
                 }
             } catch {
@@ -568,18 +722,18 @@ export default function Broadcast({ defaultTab = 'new' }) {
         }
     }
 
-    const fetchRecipientReport = async (campaignId, page = 1) => {
+    const fetchRecipientReport = async (campaignId, page = 1, filter = recipientReports[campaignId]?.filter || 'all') => {
         setRecipientReports(previous => ({
             ...previous,
             [campaignId]: { ...(previous[campaignId] || {}), loading: true }
         }))
         try {
-            const res = await apiCall(`${API_URL}/api/broadcasts/campaigns/${campaignId}/recipients?page=${page}&page_size=25`)
+            const res = await apiCall(`${API_URL}/api/broadcasts/campaigns/${campaignId}/recipients?page=${page}&page_size=8&delivery_filter=${encodeURIComponent(filter)}`)
             const data = await res.json().catch(() => ({}))
             if (!res.ok) throw new Error(data.error || 'Could not load delivery report')
             setRecipientReports(previous => ({
                 ...previous,
-                [campaignId]: { recipients: data.recipients || [], pagination: data.pagination, loading: false }
+                [campaignId]: { recipients: data.recipients || [], pagination: data.pagination, summary: data.summary, filter, loading: false }
             }))
         } catch (error) {
             setRecipientReports(previous => ({
@@ -595,7 +749,7 @@ export default function Broadcast({ defaultTab = 'new' }) {
             return
         }
         setExpandedCampaignId(camp.id)
-        if (camp.schema_version >= 2) fetchRecipientReport(camp.id, 1)
+        fetchRecipientReport(camp.id, 1)
     }
 
     const handleFileUpload = (e) => {
@@ -825,6 +979,7 @@ export default function Broadcast({ defaultTab = 'new' }) {
             }
         }
         if (currentStep === 2) {
+            if (audienceOverLimit) return alertDialog(audienceLimitMessage, { title: 'Audience exceeds Meta tier', tone: 'warning' });
             if (campaign.audience_tag === 'CSV_UPLOAD' && (!csvData || csvData.length === 0)) {
                 return alertDialog('Please upload a valid CSV file with contacts.', { title: 'Audience required', tone: 'warning' });
             }
@@ -853,6 +1008,7 @@ export default function Broadcast({ defaultTab = 'new' }) {
     const handleBack = () => setCurrentStep(p => Math.max(1, p - 1));
 
     const handleLaunch = async () => {
+        if (audienceOverLimit) return alertDialog(audienceLimitMessage, { title: 'Audience exceeds Meta tier', tone: 'warning' });
         if (!(await validateHeaderMediaUrl())) return;
         if (billingEstimate && !billingEstimate.can_launch) {
             const reason = !billingEstimate.plan?.allowed
@@ -1010,157 +1166,59 @@ export default function Broadcast({ defaultTab = 'new' }) {
     };
 
         
-const renderLivePreview = () => {
-        if (!selectedTemplate) return null;
+    const renderLivePreview = () => {
+        if (!selectedTemplate) {
+            return <p className="rounded-2xl bg-slate-50 p-6 text-sm text-slate-600">Choose a template to preview your message.</p>;
+        }
+
+        const header = selectedTemplate.components?.find(component => component.type === 'HEADER');
+        const footer = selectedTemplate.components?.find(component => component.type === 'FOOTER');
+        const buttons = selectedTemplate.components?.find(component => component.type === 'BUTTONS')?.buttons || [];
+        const accountName = selectedWaAccount?.name || 'WhatsApp Business';
+
         return (
-            <div className="space-y-3">
-                <style dangerouslySetInnerHTML={{__html: `
-                    .phone-chat-scroll::-webkit-scrollbar {
-                        display: none;
-                    }
-                    .phone-chat-scroll {
-                        -ms-overflow-style: none;
-                        scrollbar-width: none;
-                    }
-                `}} />
-                
-                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-400 uppercase flex items-center gap-2">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    Live Preview
-                </h3>
-                
-                {/* Phone mockup container */}
-                <div className="mx-auto w-full max-w-[310px] rounded-[40px] border-[8px] border-black bg-black shadow-[0_25px_50px_-12px_rgba(0,0,0,0.25)] relative overflow-hidden flex flex-col select-none aspect-[9/18] ring-1 ring-zinc-900">
-                    
-                    {/* Camera / Notch */}
-                    <div className="absolute top-2.5 left-1/2 -translate-x-1/2 h-4 w-20 bg-zinc-950 rounded-full z-30 flex items-center justify-center">
-                        <span className="w-1.5 h-1.5 rounded-full bg-zinc-800/80 mr-3" />
-                        <span className="w-1 h-1 rounded-full bg-zinc-900/50" />
-                    </div>
-
-                    {/* iOS Status Bar */}
-                    <div className="px-5 pt-3.5 pb-2.5 bg-zinc-50 text-zinc-900 flex justify-between items-center text-[10px] font-semibold tracking-tight z-20 relative border-b border-zinc-100">
-                        <span>9:41</span>
-                        <div className="flex items-center gap-1.5">
-                            <span className="w-3.5 h-2 bg-zinc-800 rounded-sm" />
-                            <span className="w-1.5 h-1.5 bg-zinc-800 rounded-full" />
+            <div className="flex h-[540px] flex-col overflow-hidden rounded-2xl bg-[#f4f2ed] sm:h-[800px]">
+                <div className="flex shrink-0 items-center gap-3 bg-[#e8f4ee] px-4 py-3">
+                    {wabaProfile?.profile_picture_url ? (
+                        <img src={wabaProfile.profile_picture_url} alt="" className="size-9 shrink-0 rounded-full object-cover" />
+                    ) : (
+                        <div aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full bg-emerald-100 text-sm font-semibold text-emerald-900">
+                            {accountName.charAt(0).toUpperCase()}
                         </div>
+                    )}
+                    <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-900">{accountName}</p>
+                        <p className="truncate text-xs text-emerald-900">{selectedWaAccount?.display_phone_number || 'Business account'}</p>
                     </div>
+                </div>
 
-                    {/* WhatsApp Chat Header */}
-                    <div className="px-3 py-2 bg-zinc-50 border-b border-zinc-150 flex items-center justify-between z-25 relative">
-                        <div className="flex items-center gap-2 min-w-0">
-                            {wabaProfile?.profile_picture_url ? (
-                                <img 
-                                    src={wabaProfile.profile_picture_url} 
-                                    alt="Business account profile" 
-                                    className="w-8 h-8 rounded-full object-cover border border-zinc-200 shrink-0" 
-                                />
-                            ) : (
-                                <div className="w-8 h-8 rounded-full bg-zinc-200 border border-zinc-300 flex items-center justify-center text-zinc-650 text-xs font-bold font-mono shrink-0">
-                                    {(selectedWaAccount?.name || 'W').charAt(0).toUpperCase()}
-                                </div>
-                            )}
-                            <div className="min-w-0">
-                                <div className="text-[11px] font-bold text-zinc-900 leading-tight truncate max-w-[130px]" title={selectedWaAccount?.name || 'WhatsApp Business'}>
-                                    {selectedWaAccount?.name || 'WhatsApp Business'}
-                                </div>
-                                <div className="text-[9px] text-zinc-400 font-medium leading-none mt-0.5 truncate max-w-[130px]">
-                                    {wabaProfile?.vertical ? String(wabaProfile.vertical).toLowerCase().replace(/_/g, ' ') : (selectedWaAccount?.display_phone_number || 'Business Account')}
-                                </div>
-                            </div>
-                        </div>
-                        <div className="flex items-center gap-2.5 text-zinc-450 shrink-0">
-                            <Phone className="h-3.5 w-3.5 hover:text-zinc-600 transition-colors" />
-                            <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                        </div>
-                    </div>
-
-                    {/* Chat Background / Wallpaper */}
-                    <div className="flex-1 bg-[#eae6df] relative overflow-hidden flex flex-col p-3.5 justify-end">
-                        {/* WhatsApp wallpaper pattern */}
-                        <div className="absolute inset-0 opacity-[0.04] pointer-events-none" style={{
-                            backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cg fill='none' stroke='%23000000' stroke-width='0.7' stroke-opacity='0.04' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 15 l1.5 2.5 h2.5 l-2 1.8 l0.8 2.7 l-2.8 -1.7 l-2.8 1.7 l0.8 -2.7 l-2 -1.8 h2.5 z'/%3E%3Cpath d='M45 25 h8 a2 2 0 0 1 2 2 v4 a2 2 0 0 1 -2 2 h-5 l-3 3 v-3 h-2 a2 2 0 0 1 -2 -2 v-4 a2 2 0 0 1 2 -2 z'/%3E%3Cpath d='M90 15 a2 2 0 0 1 2 2 v1 a7 7 0 0 1 -7 7 h-1 a2 2 0 0 1 -2 -2 v-1 a2 2 0 0 1 2 -2 h1 a5 5 0 0 0 5 -5'/%3E%3Ccircle cx='120' cy='20' r='5'/%3E%3Ccircle cx='118.5' cy='18.5' r='0.4' fill='%23000000' fill-opacity='0.04'/%3E%3Ccircle cx='121.5' cy='18.5' r='0.4' fill='%23000000' fill-opacity='0.04'/%3E%3Cpath d='M118 21.5 q2 1 4 0'/%3E%3Cpath d='M20 65 c-1.5 -1.5 -3.5 -1.5 -5 0 l-1 1 l-1 -1 c-1.5 -1.5 -3.5 -1.5 -5 0 c-1.5 1.5 -1.5 3.5 0 5 l6 6 l6 -6 c1.5 -1.5 1.5 -3.5 0 -5 z'/%3E%3Cpath d='M85 60 a2 2 0 0 1 2 -2 a2.5 2.5 0 0 1 4 1 a2 2 0 0 1 1.5 2 h-7.5 z'/%3E%3Cpath d='M115 65 l2 2 l4 -4 M118 65 l2 2 l4 -4'/%3E%3Cpath d='M25 110 v-12 h6 v3 h-3 v9 a2 2 0 1 1 -3 -2'/%3E%3Cpath d='M55 105 h6 a2 2 0 0 1 2 2 v3 a2 2 0 0 1 -2 2 h-6 a2 2 0 0 1 -2 -2 v-3 a2 2 0 0 1 2 -2 z M63 107 h2 a1 1 0 0 1 1 1 v1 a1 1 0 0 1 -1 1 h-2'/%3E%3Cpath d='M95 110 c-3 -3 -3 -6 0 -9 c3 -3 6 -3 9 0 l-4.5 5.5 z'/%3E%3Ccircle cx='99.5' cy='104.5' r='1'/%3E%3C/g%3E%3C/svg%3E")`,
-                            backgroundSize: '140px 140px'
-                        }} />
-
-                        {/* Messages Area */}
-                        <div className="flex flex-col space-y-3.5 z-10 w-full overflow-y-auto pr-0.5 phone-chat-scroll">
-                            {/* Message Bubble */}
-                            <div className="max-w-[85%] rounded-2xl rounded-tl-none bg-white p-3 shadow-[0_1px_2px_rgba(0,0,0,0.05)] border border-zinc-150 relative self-start flex flex-col">
-                                {/* Header Text/Media */}
-                                {selectedTemplate.components?.find(c => c.type === 'HEADER') && (() => {
-                                    const header = selectedTemplate.components.find(c => c.type === 'HEADER');
-                                    if (header.format === 'TEXT') {
-                                        return <div className="font-extrabold text-zinc-955 text-xs mb-1.5 leading-tight tracking-tight">{header.text}</div>;
-                                    }
-                                    if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(header.format)) {
-                                        return (
-                                            <div className="mb-2 rounded-lg bg-zinc-50/50 border border-zinc-150 flex items-center justify-center h-28 w-full text-zinc-400 font-bold text-[10px] overflow-hidden relative shadow-inner">
-                                                {headerMediaUrl ? (
-                                                    header.format === 'IMAGE' ? (
-                                                        <img src={headerMediaUrl} alt="Header media preview" className="w-full h-full object-cover" />
-                                                    ) : header.format === 'VIDEO' ? (
-                                                        <video src={headerMediaUrl} className="w-full h-full object-cover" />
-                                                    ) : (
-                                                        <div className="flex flex-col items-center gap-1.5 p-3">
-                                                            <FileText className="h-6 w-6 text-zinc-500" />
-                                                            <span className="truncate max-w-[120px] text-zinc-500 font-mono text-[9px]">{headerMediaUrl.split('/').pop()}</span>
-                                                        </div>
-                                                    )
-                                                ) : (
-                                                    <span className="flex flex-col items-center gap-1 text-center px-4">
-                                                        <span className="uppercase text-[9px] bg-zinc-200/60 px-1.5 py-0.5 rounded text-zinc-650 font-mono font-bold tracking-wider">{header.format} Header</span>
-                                                        <span className="text-[9px] text-zinc-400 font-normal leading-normal">URL required for send</span>
-                                                    </span>
-                                                )}
-                                            </div>
-                                        );
-                                    }
-                                    return null;
-                                })()}
-
-                                {/* Message Body */}
-                                <div className="text-zinc-900 text-xs break-words whitespace-pre-wrap leading-relaxed">
-                                    {formatWhatsAppText(getPreviewText())}
-                                </div>
-
-                                {/* Message Footer */}
-                                {selectedTemplate.components?.find(c => c.type === 'FOOTER') && (
-                                    <div className="text-[10px] text-zinc-400 mt-1.5 border-t border-zinc-100/50 pt-1 leading-normal font-sans">
-                                        {selectedTemplate.components.find(c => c.type === 'FOOTER').text}
-                                    </div>
-                                )}
-
-                                {/* Timestamp and tick */}
-                                <div className="flex items-center justify-end gap-1 text-[8px] text-zinc-400 mt-1 select-none font-sans font-medium self-end">
-                                    <span>12:00 PM</span>
-                                    <span className="font-bold text-emerald-500">✓✓</span>
-                                </div>
-                            </div>
-
-                            {/* Buttons */}
-                            {selectedTemplate.components?.find(c => c.type === 'BUTTONS') && (
-                                <div className="space-y-1.5 w-[85%] self-start z-10">
-                                    {selectedTemplate.components.find(c => c.type === 'BUTTONS').buttons.map((btn, idx) => (
-                                        <div key={idx} className="flex items-center justify-center gap-1.5 rounded-xl bg-white/90 backdrop-blur-sm py-2 px-3 border border-zinc-200/80 text-[10px] font-bold text-zinc-800 shadow-sm cursor-default hover:bg-white active:scale-[0.98] transition-all">
-                                            {btn.type === 'PHONE_NUMBER' ? <Phone className="h-3 w-3 text-zinc-555" /> : btn.type === 'URL' ? <LinkIcon className="h-3 w-3 text-zinc-555" /> : <MessageSquare className="h-3 w-3 text-zinc-555" />}
-                                            <span className="truncate">{btn.text}</span>
+                <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-5">
+                    <div className="w-fit max-w-full space-y-2">
+                        <div className="space-y-2 rounded-xl rounded-tl-sm bg-white p-3.5 text-sm text-slate-900 shadow-sm">
+                            {header?.format === 'TEXT' && <p className="break-words font-semibold">{header.text}</p>}
+                            {['IMAGE', 'VIDEO', 'DOCUMENT'].includes(header?.format) && (
+                                <div className="overflow-hidden rounded-lg bg-slate-100 text-slate-700">
+                                    {headerMediaUrl && header.format === 'IMAGE' ? (
+                                        <img src={headerMediaUrl} alt="Template header" className="max-h-48 w-full object-cover" />
+                                    ) : headerMediaUrl && header.format === 'VIDEO' ? (
+                                        <video src={headerMediaUrl} controls preload="metadata" className="max-h-48 w-full" />
+                                    ) : (
+                                        <div className="flex items-center gap-2 px-3 py-4 text-xs">
+                                            <FileText className="size-4 shrink-0" />
+                                            <span className="break-all">{headerMediaUrl ? headerMediaUrl.split('/').pop() : `${header.format[0]}${header.format.slice(1).toLowerCase()} header · Add media`}</span>
                                         </div>
-                                    ))}
+                                    )}
                                 </div>
                             )}
+                            <div className="whitespace-pre-wrap break-words leading-relaxed">{formatWhatsAppText(getPreviewText())}</div>
+                            {footer && <p className="break-words text-xs leading-relaxed text-slate-600">{footer.text}</p>}
                         </div>
-                    </div>
-
-                    {/* Bottom Chat Bar */}
-                    <div className="p-2.5 bg-zinc-50 border-t border-zinc-150 flex items-center gap-2 z-20">
-                        <div className="flex-1 bg-white border border-zinc-200 rounded-full h-8 px-3 flex items-center text-[10px] text-zinc-400">
-                            Type a message...
-                        </div>
-                        <div className="w-8 h-8 rounded-full bg-zinc-955 flex items-center justify-center text-white shrink-0 shadow-sm">
-                            <Send className="h-3 w-3" />
-                        </div>
+                        {buttons.map((button, index) => (
+                            <div key={index} className="flex items-center justify-center gap-2 rounded-lg bg-white px-3 py-2.5 text-center text-xs font-semibold text-emerald-900">
+                                {button.type === 'PHONE_NUMBER' ? <Phone className="size-3.5 shrink-0" /> : button.type === 'URL' ? <LinkIcon className="size-3.5 shrink-0" /> : <MessageSquare className="size-3.5 shrink-0" />}
+                                <span className="min-w-0 break-words">{button.text}</span>
+                            </div>
+                        ))}
                     </div>
                 </div>
             </div>
@@ -1171,8 +1229,8 @@ const renderLivePreview = () => {
         <div className="mx-auto w-full max-w-[1600px] space-y-6 md:space-y-8 px-4 sm:px-6 lg:px-8 pb-16">
             <div className="flex flex-wrap gap-4 md:items-center justify-between">
                 <div>
-                    <div className="flex items-center gap-1.5"><h1 className="text-2xl md:text-3xl font-extrabold text-gray-900 tracking-tight">Broadcasts</h1><InfoHelp text="Design, schedule, and track bulk WhatsApp broadcast campaigns to reach your contacts via Meta Cloud API." /></div>
-                    <p className="text-xs md:text-sm text-gray-500 mt-1 md:mt-2 max-w-lg leading-relaxed">Design, schedule, and track bulk message campaigns for your audience.</p>
+                    <div className="flex items-center gap-1.5"><h1 className="text-2xl md:text-3xl font-extrabold text-gray-900 tracking-tight">Broadcasts</h1><InfoHelp tutorial="broadcasts" text="Design, schedule, and track bulk WhatsApp broadcast campaigns to reach your contacts via Meta Cloud API." /></div>
+                    {/* <p className="text-xs md:text-sm text-gray-500 mt-1 md:mt-2 max-w-lg leading-relaxed">Design, schedule, and track bulk message campaigns for your audience.</p> */}
                 </div>
 
                 
@@ -1231,7 +1289,6 @@ const renderLivePreview = () => {
                         <div className="flex items-center justify-between gap-3">
                         <div>
                             <h2 className="text-xl font-semibold text-gray-950">Campaign history</h2>
-                            <p className="mt-1 text-sm text-gray-500">Monitor delivery and manage active broadcasts.</p>
                         </div>
                         <button
                             type="button"
@@ -1259,17 +1316,20 @@ const renderLivePreview = () => {
                                     className="w-full h-10 pl-10 pr-4 rounded-xl border border-gray-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0064b7]/20 focus:border-[#0064b7] shadow-xs"
                                 />
                             </div>
-                            <select
-                                value={historyStatus}
-                                onChange={event => setHistoryStatus(event.target.value)}
-                                className="h-10 rounded-xl border border-gray-300 bg-white text-sm px-3 focus:outline-none focus:ring-2 focus:ring-[#0064b7]/20 focus:border-[#0064b7] shadow-xs"
-                                aria-label="Filter campaigns by status"
-                            >
-                                <option value="all">All statuses</option>
-                                {['scheduled', 'preparing', 'queued', 'processing', 'paused', 'completed', 'failed', 'cancelled'].map(status => (
-                                    <option key={status} value={status}>{status.charAt(0).toUpperCase() + status.slice(1)}</option>
-                                ))}
-                            </select>
+                            <Listbox value={historyStatus} onChange={setHistoryStatus}>
+                                <ListboxButton aria-label="Filter campaigns by status" className="flex h-10 w-full items-center justify-between gap-3 rounded-xl border border-slate-300 bg-white px-3 text-left text-sm font-medium text-slate-800 hover:border-slate-400 focus-visible:outline-2 focus-visible:outline-blue-600 sm:w-40">
+                                    <span className={historyStatus === 'all' ? '' : 'capitalize'}>{historyStatus === 'all' ? 'All statuses' : historyStatus}</span>
+                                    <ChevronDown className="size-4 shrink-0 text-slate-500" />
+                                </ListboxButton>
+                                <ListboxOptions anchor="bottom end" aria-label="Campaign statuses" className="z-50 max-h-80 w-[var(--button-width)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg outline-none [--anchor-gap:6px]">
+                                    {['all', 'scheduled', 'preparing', 'queued', 'processing', 'paused', 'completed', 'failed', 'cancelled'].map(status => (
+                                        <ListboxOption key={status} value={status} className="group flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-sm text-slate-700 data-[focus]:bg-slate-100 data-[selected]:font-semibold data-[selected]:text-blue-800">
+                                            <span className={status === 'all' ? '' : 'capitalize'}>{status === 'all' ? 'All statuses' : status}</span>
+                                            <Check className="invisible size-4 shrink-0 group-data-[selected]:visible" />
+                                        </ListboxOption>
+                                    ))}
+                                </ListboxOptions>
+                            </Listbox>
                         </div>
                     </div>
                     {(historyLoadState === 'idle' || isLoadingHistory) && campaignsList.length === 0 ? (
@@ -1341,16 +1401,7 @@ const renderLivePreview = () => {
                                     </div>
 
                                     {(camp.schema_version >= 2 || camp.status === 'completed') && (
-                                        <div className="flex flex-wrap items-center gap-2 text-xs pt-1">
-                                            <span className="text-gray-550 font-medium">Performance:</span>
-                                            <div className="flex items-center gap-1.5 text-emerald-700 font-bold bg-emerald-50 px-2 py-1 rounded-md border border-emerald-100/60">
-                                                <Check className="w-3 h-3" /> {camp.schema_version >= 2 ? (camp.accepted_count ?? camp.sent_count ?? 0) : (camp.results?.filter(r => ['accepted', 'sent', 'delivered', 'read'].includes(r?.status)).length || 0)}
-                                            </div>
-                                            <div className="flex items-center gap-1.5 text-rose-700 font-bold bg-rose-50 px-2 py-1 rounded-md border border-rose-100/60">
-                                                <Info className="w-3 h-3" /> {camp.schema_version >= 2 ? (camp.failed_count ?? 0) : (camp.results?.filter(r => r?.status === 'failed').length || 0)}
-                                            </div>
-                                            {camp.schema_version >= 2 && <span className="text-gray-500 font-mono text-[10px] ml-auto">{camp.prepared_count || 0}/{camp.total_contacts || 0}</span>}
-                                        </div>
+                                        <CampaignDeliveryCounts campaign={camp} summary={recipientReports[camp.id]?.summary} />
                                     )}
 
                                     <div className="flex flex-wrap gap-2 pt-1">
@@ -1390,57 +1441,51 @@ const renderLivePreview = () => {
                                     </div>
 
                                     {expandedCampaignId === camp.id && (
-                                        <div className="space-y-2 rounded-xl border border-gray-200 bg-gray-50/60 p-3 mt-3 shadow-inner max-h-72 overflow-y-auto">
-                                            {recipientReports[camp.id]?.loading ? (
-                                                <div className="flex items-center justify-center gap-2 py-4 text-xs text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading report</div>
-                                            ) : recipientReports[camp.id]?.error ? (
-                                                <p className="text-xs text-red-650">{recipientReports[camp.id].error}</p>
-                                            ) : (recipientReports[camp.id]?.recipients || []).slice(0, 15).map(row => (
-                                                <div key={row.id || row.normalized_phone} className="flex items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 text-xs border border-gray-100 shadow-sm">
-                                                    <span className="truncate font-bold text-gray-800">{row.contact_name || row.normalized_phone}</span>
-                                                    <span className={`shrink-0 capitalize font-semibold ${['accepted', 'sent', 'delivered', 'read'].includes(row.status) ? 'text-emerald-600' : row.status === 'failed' ? 'text-rose-600' : 'text-amber-600'}`}>{row.status}</span>
-                                                </div>
-                                            ))}
-                                            {camp.schema_version >= 2 && recipientReports[camp.id]?.pagination?.total > 15 && (
-                                                <div className="pt-2 text-center text-[10px] text-gray-400 font-bold uppercase tracking-wider">
-                                                    Showing first 15 recipients (View on Desktop for full report)
-                                                </div>
-                                            )}
+                                        <div className="mt-3 border-t border-slate-200 pt-3">
+                                            <CampaignRecipientReport report={recipientReports[camp.id]} onPage={page => fetchRecipientReport(camp.id, page)} onFilter={filter => fetchRecipientReport(camp.id, 1, filter)} />
                                         </div>
                                     )}
                                 </article>
                             ))}
                         </div>
                         <div className="hidden overflow-x-auto md:block">
-                            <table className="w-full text-left text-sm min-w-[900px]">
-                                <thead className="bg-gray-50/80 text-gray-500 font-semibold uppercase text-[11px] tracking-wider border-b border-gray-200 select-none">
+                            <table className="w-full min-w-[1050px] table-fixed text-left text-sm">
+                                <colgroup>
+                                    <col className="w-[20%]" />
+                                    <col className="w-[10%]" />
+                                    <col className="w-[12%]" />
+                                    <col className="w-[14%]" />
+                                    <col className="w-[18%]" />
+                                    <col className="w-[26%]" />
+                                </colgroup>
+                                <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                                     <tr>
-                                        <th className="px-4 py-3.5 pl-6 min-w-[200px]">Campaign Name</th>
-                                        <th className="px-4 py-3.5 min-w-[110px]">Status</th>
-                                        <th className="px-4 py-3.5 min-w-[130px]">Audience</th>
-                                        <th className="px-4 py-3.5 min-w-[160px]">Date / Scheduled</th>
-                                        <th className="px-4 py-3.5 min-w-[140px]">Performance</th>
-                                        <th className="px-4 py-3.5 pr-6 text-right min-w-[210px]">Actions</th>
+                                        <th scope="col" className="py-3 pl-6 pr-3">Campaign</th>
+                                        <th scope="col" className="px-3 py-3">Status</th>
+                                        <th scope="col" className="px-3 py-3">Audience</th>
+                                        <th scope="col" className="px-3 py-3">Date</th>
+                                        <th scope="col" className="px-3 py-3">Performance</th>
+                                        <th scope="col" className="py-3 pl-3 pr-6 text-right">Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-100">
                                     {visibleCampaigns.map(camp => (
                                         <React.Fragment key={camp.id}>
-                                            <tr className="hover:bg-gray-50/60 transition-colors">
-                                                <td className="px-4 py-3.5 pl-6">
-                                                    <div className="font-bold text-gray-900 truncate max-w-[220px]" title={camp.name}>{camp.name}</div>
-                                                    <div className="text-xs font-medium text-gray-500 mt-1 flex items-center gap-1.5">
+                                            <tr className="align-middle transition-colors hover:bg-slate-50/80">
+                                                <td className="py-3 pl-6 pr-3">
+                                                    <div className="truncate font-semibold text-slate-900" title={camp.name}>{camp.name}</div>
+                                                    <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-slate-600">
                                                         <FileText className="w-3.5 h-3.5 text-gray-400 shrink-0" /> 
-                                                        <span className="truncate max-w-[140px]" title={camp.template_name}>{camp.template_name}</span>
-                                                        {templateUsageCounts[camp.template_name] > 0 && (
-                                                            <span className="text-[10px] bg-gray-100 text-gray-500 border border-gray-200/80 px-1.5 py-0.5 rounded-md font-semibold whitespace-nowrap shrink-0" title={`This template has been used in ${templateUsageCounts[camp.template_name]} campaigns`}>
-                                                                {templateUsageCounts[camp.template_name]} {templateUsageCounts[camp.template_name] === 1 ? 'time' : 'times'}
+                                                        <span className="min-w-0 truncate" title={camp.template_name}>{camp.template_name}</span>
+                                                        {templateUsageCounts[camp.template_name] > 1 && (
+                                                            <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-slate-600" title={`This template has been used in ${templateUsageCounts[camp.template_name]} campaigns`}>
+                                                                ×{templateUsageCounts[camp.template_name]}
                                                             </span>
                                                         )}
                                                     </div>
                                                 </td>
-                                                <td className="px-4 py-3.5">
-                                                    <span className={`px-2.5 py-1 text-[10px] font-bold rounded-lg uppercase tracking-wide inline-flex items-center gap-1.5 whitespace-nowrap ${
+                                                <td className="px-3 py-3">
+                                                    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium capitalize ${
                                                         camp.status === 'completed' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60' :
                                                         camp.status === 'failed' ? 'bg-rose-50 text-rose-700 border border-rose-200/60' :
                                                         camp.status === 'cancelled' ? 'bg-gray-50 text-gray-700 border border-gray-300' :
@@ -1451,7 +1496,7 @@ const renderLivePreview = () => {
                                                         {camp.status}
                                                     </span>
                                                 </td>
-                                                <td className="px-4 py-3.5 text-gray-600 font-medium">
+                                                <td className="px-3 py-3 text-gray-600 font-medium">
                                                     <div className="flex items-center gap-1.5 text-xs truncate max-w-[150px]" title={camp.audience_tag || (String(camp.audience_type).toLowerCase().includes('csv') || camp.csv_data ? 'CSV Upload' : camp.audience_type === 'saved' ? 'Saved Contacts' : 'All Contacts')}>
                                                         <Users className="w-3.5 h-3.5 text-gray-400 shrink-0" />
                                                         <span className="truncate">
@@ -1459,24 +1504,17 @@ const renderLivePreview = () => {
                                                         </span>
                                                     </div>
                                                 </td>
-                                                <td className="px-4 py-3.5 text-gray-600 font-medium text-xs whitespace-nowrap">
-                                                    {camp.scheduled_at ? format(new Date(camp.scheduled_at), 'MMM dd, yyyy · hh:mm a') : format(new Date(camp.created_at), 'MMM dd, yyyy · hh:mm a')}
+                                                <td className="px-3 py-3 text-xs tabular-nums text-slate-700">
+                                                    <span className="block">{format(new Date(camp.scheduled_at || camp.created_at), 'MMM d, yyyy')}</span>
+                                                    <span className="mt-0.5 block text-slate-600">{format(new Date(camp.scheduled_at || camp.created_at), 'h:mm a')}{camp.scheduled_at && ' · Scheduled'}</span>
                                                 </td>
-                                                <td className="px-4 py-3.5">
+                                                <td className="px-3 py-3">
                                                     {camp.schema_version >= 2 || camp.status === 'completed' ? (
-                                                        <div className="flex items-center gap-1.5 text-xs whitespace-nowrap">
-                                                            <div className="flex items-center gap-1 text-emerald-700 font-bold bg-emerald-50 px-2 py-1 rounded-md border border-emerald-100/80" title="Accepted/Delivered">
-                                                                <Check className="w-3 h-3" /> {camp.schema_version >= 2 ? (camp.accepted_count ?? camp.sent_count ?? 0) : (camp.results?.filter(r => ['accepted', 'sent', 'delivered', 'read'].includes(r?.status)).length || 0)}
-                                                            </div>
-                                                            <div className="flex items-center gap-1 text-rose-700 font-bold bg-rose-50 px-2 py-1 rounded-md border border-rose-100/80" title="Failed">
-                                                                <Info className="w-3 h-3" /> {camp.schema_version >= 2 ? (camp.failed_count ?? 0) : (camp.results?.filter(r => r?.status === 'failed').length || 0)}
-                                                            </div>
-                                                            {camp.schema_version >= 2 && <span className="text-gray-400 font-mono text-[10px] ml-0.5">{camp.prepared_count || 0}/{camp.total_contacts || 0}</span>}
-                                                        </div>
+                                                        <CampaignDeliveryCounts campaign={camp} summary={recipientReports[camp.id]?.summary} />
                                                     ) : <span className="text-gray-400 font-medium">-</span>}
                                                 </td>
-                                                <td className="px-4 py-3.5 pr-6 text-right whitespace-nowrap">
-                                                    <div className="flex justify-end gap-2 items-center">
+                                                <td className="py-3 pl-3 pr-6 text-right">
+                                                    <div className="flex flex-wrap items-center justify-end gap-1.5">
                                                         {camp.schema_version >= 2 && ['queued', 'processing'].includes(camp.status) && (
                                                             <button onClick={() => updateCampaignState(camp.id, 'pause')} className="text-amber-700 text-xs font-bold flex items-center gap-1 bg-amber-50 hover:bg-amber-100 px-2.5 py-1.5 rounded-lg border border-amber-200 transition-colors">
                                                                 <Pause className="w-3.5 h-3.5" /> Pause
@@ -1498,7 +1536,7 @@ const renderLivePreview = () => {
                                                         )}
                                                         <button
                                                             onClick={() => setBroadcastAgainCamp(camp)}
-                                                            className="text-[#0064b7] hover:text-[#0064b7] hover:bg-[#eef7ff] text-xs font-bold flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-lg transition-colors border border-gray-200 shadow-2xs"
+                                                            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 px-2 text-xs font-medium text-blue-800 transition-colors hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-700"
                                                             title="Broadcast Again"
                                                         >
                                                             <Megaphone className="w-3.5 h-3.5" /> Broadcast Again
@@ -1506,7 +1544,7 @@ const renderLivePreview = () => {
                                                         {((camp.schema_version >= 2 && (camp.total_contacts || camp.prepared_count)) || ((camp.status === 'completed' || camp.status === 'cancelled') && camp.results?.length > 0)) && (
                                                             <button
                                                                 onClick={() => toggleCampaignDetails(camp)}
-                                                                className="text-indigo-600 hover:text-indigo-800 text-xs font-bold flex items-center gap-1 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1.5 rounded-lg transition-colors"
+                                                                className="inline-flex h-8 min-w-[92px] items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-blue-50 px-2 text-xs font-medium text-blue-800 transition-colors hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-blue-700"
                                                             >
                                                                 {expandedCampaignId === camp.id ? 'Hide Results' : 'View Results'}
                                                                 {expandedCampaignId === camp.id ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -1517,56 +1555,8 @@ const renderLivePreview = () => {
                                             </tr>
                                             {expandedCampaignId === camp.id && (camp.schema_version >= 2 || camp.results) && (
                                                 <tr>
-                                                    <td colSpan="6" className="bg-gray-50/50 p-8 border-b border-gray-200 shadow-inner">
-                                                        <h4 className="text-sm font-bold text-gray-900 mb-4 flex items-center gap-2">
-                                                            <LayoutGrid className="w-4 h-4 text-gray-400" /> Delivery Report
-                                                        </h4>
-                                                        <div className="max-h-80 overflow-y-auto space-y-2.5 pr-3 scrollbar-thin scrollbar-thumb-gray-200">
-                                                            {(camp.schema_version >= 2 ? (recipientReports[camp.id]?.recipients || []).map(row => ({
-                                                                name: row.contact_name,
-                                                                phone: row.normalized_phone,
-                                                                status: row.status,
-                                                                error: row.error_message,
-                                                            })) : camp.results).map((res, idx) => (
-                                                                <div key={idx} className="grid grid-cols-[1fr_auto] gap-4 text-sm p-4 bg-white rounded-xl shadow-sm border border-gray-200/60 hover:border-gray-300 transition-colors">
-                                                                    <div className="flex min-w-0 items-center gap-3">
-                                                                        <div className={`w-2.5 h-2.5 rounded-full shadow-sm ${['accepted', 'sent', 'delivered', 'read'].includes(res.status) ? 'bg-emerald-500 shadow-emerald-200' : res.status === 'failed' ? 'bg-rose-500 shadow-rose-200' : 'bg-amber-500 shadow-amber-200'}`}></div>
-                                                                        <span className="font-bold text-gray-900">{res.name}</span>
-                                                                        <span className="text-gray-500 bg-gray-100/80 px-2.5 py-1 rounded-md font-mono text-xs">{res.phone || 'Unknown Phone'}</span>
-                                                                    </div>
-                                                                    {['accepted', 'sent', 'delivered', 'read'].includes(res.status) ? (
-                                                                        <span className="text-emerald-600 font-semibold flex items-center gap-1.5">
-                                                                            <Check className="w-4 h-4" /> {res.status}
-                                                                        </span>
-                                                                    ) : res.status === 'failed' ? (
-                                                                        <span className="max-w-xl whitespace-normal break-words text-right font-semibold text-rose-600 flex items-center gap-1.5" title={res.error}>
-                                                                            <Info className="w-4 h-4 shrink-0" /> Failed: {
-                                                                                res.error?.includes('131049') 
-                                                                                    ? "Meta limit reached: User cannot receive more marketing messages today." 
-                                                                                    : res.error?.split(' | ')[0] || res.error
-                                                                            }
-                                                                        </span>
-                                                                    ) : (
-                                                                        <span className="text-amber-600 font-semibold">{res.status}</span>
-                                                                    )}
-                                                                </div>
-                                                            ))}
-                                                            {camp.schema_version >= 2 && recipientReports[camp.id]?.loading && (
-                                                                <div className="flex items-center justify-center gap-2 p-6 text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading recipients…</div>
-                                                            )}
-                                                            {camp.schema_version >= 2 && recipientReports[camp.id]?.error && (
-                                                                <div className="p-4 text-sm text-rose-600">{recipientReports[camp.id].error}</div>
-                                                            )}
-                                                        </div>
-                                                        {camp.schema_version >= 2 && recipientReports[camp.id]?.pagination?.total > 25 && (
-                                                            <div className="mt-4 flex items-center justify-between text-sm">
-                                                                <span className="text-gray-500">{recipientReports[camp.id].pagination.total} recipients</span>
-                                                                <div className="flex gap-2">
-                                                                    <button disabled={recipientReports[camp.id].pagination.page <= 1} onClick={() => fetchRecipientReport(camp.id, recipientReports[camp.id].pagination.page - 1)} className="rounded-lg border px-3 py-1.5 disabled:opacity-40">Previous</button>
-                                                                    <button disabled={recipientReports[camp.id].pagination.page * 25 >= recipientReports[camp.id].pagination.total} onClick={() => fetchRecipientReport(camp.id, recipientReports[camp.id].pagination.page + 1)} className="rounded-lg border px-3 py-1.5 disabled:opacity-40">Next</button>
-                                                                </div>
-                                                            </div>
-                                                        )}
+                                                    <td colSpan="6" className="border-b border-slate-200 bg-slate-50/60 px-6 py-4">
+                                                        <CampaignRecipientReport report={recipientReports[camp.id]} onPage={page => fetchRecipientReport(camp.id, page)} onFilter={filter => fetchRecipientReport(camp.id, 1, filter)} />
                                                     </td>
                                                 </tr>
                                             )}
@@ -1744,6 +1734,12 @@ const renderLivePreview = () => {
                                     </div>
                                 </div>
 
+                                {Number.isFinite(audienceLimit) && (
+                                    <p className="mb-3 text-sm text-slate-600">
+                                        Maximum per broadcast <strong className="text-slate-900">{audienceLimit.toLocaleString()} unique recipients</strong>
+                                    </p>
+                                )}
+
                                 <div className="grid gap-3 md:grid-cols-3">
                                     <label className={`
                                         flex min-w-0 cursor-pointer items-start gap-2 rounded-lg border px-4 py-3 transition-colors focus-within:ring-2 focus-within:ring-blue-500 focus-within:ring-offset-2
@@ -1880,7 +1876,7 @@ const renderLivePreview = () => {
                                             <button
                                                 type="button"
                                                 onClick={() => {
-                                                    setTempSelectedKeys(new Set(filteredContacts.map(getContactKey)));
+                                                    setTempSelectedKeys(new Set(audienceOverLimit ? [] : filteredContacts.map(getContactKey)));
                                                     setPopupSearch('');
                                                     setPopupFilter('all');
                                                     setIsContactsPopupOpen(true);
@@ -1891,6 +1887,11 @@ const renderLivePreview = () => {
                                             </button>
                                         )}
                                     </div>
+                                    {audienceOverLimit && (
+                                        <p role="alert" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
+                                            {audienceLimitMessage} Use Customize list to choose a smaller audience.
+                                        </p>
+                                    )}
                                     {filteredContacts.length > 0 ? (
                                         <ul className="divide-y divide-gray-100">
                                             {filteredContacts.slice(0, 5).map((contact, index) => (
@@ -1918,12 +1919,12 @@ const renderLivePreview = () => {
                                                 <div>
                                                     <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
                                                         <Users className="h-5 w-5 text-indigo-600" />
-                                                        Select Target Contacts
+                                                        Select contacts
                                                     </h3>
-                                                    <p className="text-xs text-gray-500 mt-1">Select individual contacts or filter list by campaign history.</p>
                                                 </div>
                                                 <button
                                                     type="button"
+                                                    aria-label="Close contact picker"
                                                     onClick={() => setIsContactsPopupOpen(false)}
                                                     className="text-gray-400 hover:text-gray-600 hover:bg-gray-100 p-1.5 rounded-lg transition-colors"
                                                 >
@@ -1937,22 +1938,24 @@ const renderLivePreview = () => {
                                                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
                                                     <input
                                                         type="text"
-                                                        placeholder="Search contacts..."
+                                                        aria-label="Search contacts"
+                                                        placeholder="Search contacts…"
                                                         value={popupSearch}
                                                         onChange={(e) => setPopupSearch(e.target.value)}
-                                                        className="h-10 w-full pl-9 pr-4 text-xs rounded-lg border border-gray-300 bg-white focus:outline-none focus:border-indigo-500 transition-all"
+                                                        className="h-10 w-full pl-9 pr-4 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:border-indigo-500 transition-all"
                                                     />
                                                 </div>
 
                                                 <div className="flex bg-gray-100 p-1 rounded-lg border border-gray-200/40">
                                                     {[
-                                                        { id: 'all', label: 'ALL' },
-                                                        { id: 'sent', label: 'Already Sent' },
-                                                        { id: 'unsent', label: 'Not Sent' }
+                                                        { id: 'all', label: 'All' },
+                                                        { id: 'sent', label: 'Previously sent' },
+                                                        { id: 'unsent', label: 'Not sent' }
                                                     ].map(tab => (
                                                         <button
                                                             key={tab.id}
                                                             type="button"
+                                                            aria-pressed={popupFilter === tab.id}
                                                             onClick={() => setPopupFilter(tab.id)}
                                                             className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors ${popupFilter === tab.id ? 'bg-white shadow-sm text-indigo-700' : 'text-gray-500 hover:text-gray-700'}`}
                                                         >
@@ -1964,15 +1967,19 @@ const renderLivePreview = () => {
 
                                             {/* Contacts List */}
                                             <div className="flex-1 overflow-y-auto px-6 py-4 space-y-2">
-                                                <div className="flex items-center justify-between pb-2 border-b border-gray-100 text-xs text-gray-500 font-semibold">
+                                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 text-xs font-medium text-slate-700">
                                                     <label className="flex items-center gap-2 cursor-pointer select-none">
                                                         <input
                                                             type="checkbox"
-                                                            checked={visibleFilteredContacts.length > 0 && visibleFilteredContacts.every(c => tempSelectedKeys.has(getContactKey(c)))}
+                                                            checked={visibleSelectionComplete}
+                                                            disabled={!visibleSelectionComplete && (visibleFilteredContacts.length === 0 || tempSelectedKeys.size >= audienceLimit)}
                                                             onChange={(e) => {
                                                                 const nextKeys = new Set(tempSelectedKeys);
                                                                 if (e.target.checked) {
-                                                                    visibleFilteredContacts.forEach(c => nextKeys.add(getContactKey(c)));
+                                                                    for (const contact of visibleFilteredContacts) {
+                                                                        if (nextKeys.size >= audienceLimit) break;
+                                                                        nextKeys.add(getContactKey(contact));
+                                                                    }
                                                                 } else {
                                                                     visibleFilteredContacts.forEach(c => nextKeys.delete(getContactKey(c)));
                                                                 }
@@ -1980,10 +1987,12 @@ const renderLivePreview = () => {
                                                             }}
                                                             className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
                                                         />
-                                                        Select All Visible ({visibleFilteredContacts.length})
+                                                        {visibleSelectionComplete
+                                                            ? 'Clear visible selection'
+                                                            : `Select visible (up to ${Math.min(visibleFilteredContacts.length, Math.max(0, audienceLimit - tempSelectedKeys.size)).toLocaleString()})`}
                                                     </label>
-                                                    <span>
-                                                        {tempSelectedKeys.size} selected of {baseAudienceContacts.length}
+                                                    <span aria-live="polite" className="tabular-nums">
+                                                        {tempSelectedKeys.size.toLocaleString()} selected{Number.isFinite(audienceLimit) && ` / ${audienceLimit.toLocaleString()} max`}
                                                     </span>
                                                 </div>
 
@@ -1996,11 +2005,12 @@ const renderLivePreview = () => {
                                                         return (
                                                             <label
                                                                 key={key}
-                                                                className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${isSelected ? 'border-indigo-150 bg-indigo-50/10' : 'border-gray-150 bg-white hover:bg-gray-50/40'}`}
+                                                                className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 cursor-pointer transition-colors ${isSelected ? 'border-blue-200 bg-blue-50/50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
                                                             >
                                                                 <input
                                                                     type="checkbox"
                                                                     checked={isSelected}
+                                                                    disabled={!isSelected && tempSelectedKeys.size >= audienceLimit}
                                                                     onChange={() => {
                                                                         const nextKeys = new Set(tempSelectedKeys);
                                                                         if (isSelected) {
@@ -2017,20 +2027,15 @@ const renderLivePreview = () => {
                                                                         <span className="block text-sm font-semibold text-gray-900 truncate">
                                                                             {c.custom_name || c.name || 'Unknown'}
                                                                         </span>
-                                                                        <span className="block text-xs text-gray-500 font-mono mt-0.5">
+                                                                        <span className="block text-xs tabular-nums text-slate-600 mt-0.5">
                                                                             {c.phone || c.wa_id}
                                                                         </span>
                                                                     </div>
-                                                                    <div className="flex items-center gap-2 shrink-0">
-                                                                        {c.broadcast_count > 0 ? (
-                                                                            <span className="inline-flex items-center rounded bg-indigo-50 border border-indigo-100/50 px-2 py-0.5 text-[9px] font-bold text-indigo-600">
-                                                                                Broadcasts: {c.broadcast_count}
-                                                                            </span>
-                                                                        ) : (
-                                                                            <span className="inline-flex items-center rounded bg-gray-50 border border-gray-150 px-2 py-0.5 text-[9px] font-bold text-gray-505">
-                                                                                Not Sent
-                                                                            </span>
-                                                                        )}
+                                                                    <div className="min-w-[76px] shrink-0 text-right">
+                                                                        <span className="block text-base font-semibold leading-5 tabular-nums text-slate-900">
+                                                                            {Number(c.broadcast_count || 0).toLocaleString()}
+                                                                        </span>
+                                                                        <span className="block text-xs leading-4 text-slate-600">Broadcasts</span>
                                                                     </div>
                                                                 </div>
                                                             </label>
@@ -2051,10 +2056,12 @@ const renderLivePreview = () => {
                                                 <button
                                                     type="button"
                                                     onClick={() => {
+                                                        if (tempSelectedKeys.size > audienceLimit) return;
                                                         setSelectedContactKeys(tempSelectedKeys);
                                                         setIsContactsPopupOpen(false);
                                                     }}
-                                                    className="h-9 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-4 text-xs font-semibold shadow-sm transition-colors"
+                                                    disabled={tempSelectedKeys.size > audienceLimit}
+                                                    className="h-9 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-4 text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
                                                 >
                                                     Save Selection
                                                 </button>
@@ -2066,66 +2073,18 @@ const renderLivePreview = () => {
                             </div>
                         )}
 
-                                                                        {currentStep === 3 && (
-                            <div className="mx-auto max-w-6xl p-4 sm:p-6 lg:p-8 border-b border-zinc-100">
-                                <div className="grid grid-cols-1 lg:grid-cols-[40%_60%] gap-8">
-                                    {/* Left Column (40%): Live Preview */}
-                                    <div className="lg:sticky lg:top-6 lg:self-start space-y-4">
-                                        <div className="hidden md:block">
-                                            {selectedTemplate ? (
-                                                <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
-                                                    {renderLivePreview()}
-                                                </div>
-                                            ) : (
-                                                <div className="space-y-3">
-                                                    <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-400 uppercase flex items-center gap-2">
-                                                        <span className="h-1.5 w-1.5 rounded-full bg-zinc-350" />
-                                                        Live Preview
-                                                    </h3>
-                                                    <div className="rounded-2xl border border-dashed border-zinc-250/80 bg-white p-8 flex flex-col items-center justify-center text-center min-h-[380px] shadow-[inset_0_2px_4px_rgba(0,0,0,0.01)]">
-                                                        <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center border border-zinc-150 text-zinc-400 mb-4 shadow-sm">
-                                                            <MessageSquare className="h-4.5 w-4.5" />
-                                                        </div>
-                                                        <h3 className="text-xs font-bold text-zinc-800 tracking-tight">No template selected</h3>
-                                                        <p className="text-[11px] text-zinc-400 mt-1 max-w-[200px] leading-relaxed font-sans">
-                                                            Choose a message template from the list on the right to preview the layout.
-                                                        </p>
-                                                    </div>
-                                                </div>
-                                            )}
-                                        </div>
-
-                                        {/* Mobile Toggle & Preview */}
-                                        {selectedTemplate && (
-                                            <div className="md:hidden">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setIsMobilePreviewOpen(open => !open)}
-                                                    className="flex w-full items-center justify-between rounded-xl border border-zinc-200 bg-white px-4 py-3 text-xs font-bold text-zinc-800 active:scale-[0.98] transition-all"
-                                                    aria-expanded={isMobilePreviewOpen}
-                                                >
-                                                    Message preview
-                                                    <ChevronDown className={`h-4 w-4 text-zinc-505 transition-transform ${isMobilePreviewOpen ? 'rotate-180' : ''}`} />
-                                                </button>
-                                                <div className={`${isMobilePreviewOpen ? 'block' : 'hidden'} mt-2`}>
-                                                    {renderLivePreview()}
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    {/* Right Column (60%): Templates List + Content Setup */}
-                                    <div className="space-y-6">
+                        {currentStep === 3 && (
+                            <div className="grid items-start gap-8 p-5 sm:p-7 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:p-8">
+                                    <div className="min-w-0 space-y-7">
                                         {/* Template Selection Panel */}
-                                        <div data-tour="broadcast-template" className="bg-white rounded-2xl border border-zinc-200/80 p-6 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-5">
-                                            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-zinc-100 pb-4">
+                                        <div data-tour="broadcast-template" className="space-y-4">
+                                            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                                                 <div>
-                                                    <h2 className="text-lg font-bold tracking-tight text-zinc-900 leading-none">Choose a message template</h2>
-                                                    <p className="text-xs text-zinc-400 mt-1.5 font-sans">Select a Meta-approved campaign template.</p>
+                                                    <h2 className="text-xl font-semibold tracking-tight text-slate-900">Choose a message template</h2>
                                                 </div>
-                                                <span className="self-start sm:self-center shrink-0 rounded bg-zinc-100 px-2 py-1 text-[9px] font-mono font-bold tracking-wider text-zinc-700 border border-zinc-200/50 uppercase">
-                                                    {templates.filter(t => t.status === 'APPROVED').length} Approved
-                                                </span>
+                                                {selectedTemplate && (
+                                                    <a href="#broadcast-live-preview" className="w-fit text-sm font-semibold text-blue-700 underline underline-offset-2 lg:hidden">View live preview</a>
+                                                )}
                                             </div>
 
                                             {/* Filters and Search */}
@@ -2134,14 +2093,15 @@ const renderLivePreview = () => {
                                                     <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
                                                     <input
                                                         type="text"
-                                                        placeholder="Search templates..."
+                                                        aria-label="Search templates"
+                                                        placeholder="Search templates…"
                                                         value={templateSearchQuery}
                                                         onChange={(e) => setTemplateSearchQuery(e.target.value)}
-                                                        className="h-10 w-full pl-10 pr-4 text-xs rounded-lg border border-zinc-200 bg-white placeholder-zinc-405 focus:outline-none focus:border-black focus:ring-0 transition-all font-sans"
+                                                        className="h-11 w-full rounded-lg bg-slate-100 pl-10 pr-4 text-sm text-slate-900 outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                                                     />
                                                 </div>
 
-                                                <div className="flex bg-zinc-100 p-0.5 rounded-lg border border-zinc-200/40 shrink-0">
+                                                <div role="group" aria-label="Template category" className="grid h-11 w-full shrink-0 grid-cols-3 gap-0.5 rounded-xl bg-slate-100 p-1 sm:w-auto">
                                                     {[
                                                         { id: 'ALL', label: 'All' },
                                                         { id: 'MARKETING', label: 'Marketing' },
@@ -2150,11 +2110,12 @@ const renderLivePreview = () => {
                                                         <button
                                                             key={tab.id}
                                                             type="button"
+                                                            aria-pressed={templateCategoryFilter === tab.id}
                                                             onClick={() => setTemplateCategoryFilter(tab.id)}
-                                                            className={`px-3.5 py-1.5 text-[11px] font-semibold rounded-md transition-all active:scale-[0.98] ${
-                                                                templateCategoryFilter === tab.id 
-                                                                    ? 'bg-white shadow-sm text-zinc-900 font-bold' 
-                                                                    : 'text-zinc-555 hover:text-zinc-900'
+                                                            className={`rounded-lg px-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 sm:px-3 ${
+                                                                templateCategoryFilter === tab.id
+                                                                    ? 'bg-white font-semibold text-blue-800 shadow-sm'
+                                                                    : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
                                                             }`}
                                                         >
                                                             {tab.label}
@@ -2168,7 +2129,7 @@ const renderLivePreview = () => {
                                                 {isLoading.templates ? (
                                                     <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-zinc-900" /></div>
                                                 ) : templates.filter(t => t.status === 'APPROVED').length === 0 ? (
-                                                    <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/50 p-6 text-center space-y-4">
+                                                    <div className="space-y-4 rounded-xl bg-slate-50 p-6 text-center">
                                                         <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center border border-zinc-150 text-zinc-450 mx-auto shadow-sm">
                                                             <FileText className="h-4.5 w-4.5" />
                                                         </div>
@@ -2188,7 +2149,7 @@ const renderLivePreview = () => {
                                                         </button>
                                                     </div>
                                                 ) : (
-                                                    <div className="grid max-h-[240px] grid-cols-1 gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
+                                                    <div className="grid max-h-[420px] grid-cols-1 gap-3 overflow-y-auto p-1 sm:grid-cols-2">
                                                         {filteredApprovedTemplates.map((tpl) => (
                                                             <button
                                                                 type="button"
@@ -2203,39 +2164,28 @@ const renderLivePreview = () => {
                                                                         variable_mapping: cleanTemplateMapping(campaign.variable_mapping)
                                                                     });
                                                                 }}
-                                                                className={`group rounded-xl border p-4 text-left transition-all relative ${
-                                                                    campaign.template_name === tpl.name
-                                                                        ? 'border-black bg-zinc-50/20 ring-1 ring-black shadow-sm'
-                                                                        : 'border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50/30 shadow-[0_1px_2px_rgba(0,0,0,0.01)] hover:shadow-sm'
-                                                                } active:scale-[0.98]`}
+                                                                aria-pressed={campaign.template_name === tpl.name && campaign.template_language === tpl.language}
+                                                                className={`flex min-h-32 min-w-0 flex-col gap-2 rounded-xl p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                                                                    campaign.template_name === tpl.name && campaign.template_language === tpl.language
+                                                                        ? 'bg-blue-50 text-blue-950'
+                                                                        : 'bg-slate-50 text-slate-900 hover:bg-slate-100'
+                                                                }`}
                                                             >
-                                                                <div className="flex items-center justify-between gap-2">
-                                                                    <div className="font-bold text-xs text-zinc-900 truncate" title={tpl.name}>{tpl.name}</div>
-                                                                    {campaign.template_name === tpl.name ? (
-                                                                        <span className="h-1.5 w-1.5 rounded-full bg-black shrink-0" />
-                                                                    ) : (
-                                                                        <span className="h-1.5 w-1.5 rounded-full bg-transparent group-hover:bg-zinc-300 shrink-0 transition-colors" />
-                                                                    )}
-                                                                </div>
-                                                                <div className="text-[11px] text-zinc-500 mt-2 line-clamp-2 leading-relaxed font-sans">
-                                                                    {tpl.components?.find(c => c.type === 'BODY')?.text || 'No preview'}
-                                                                </div>
-                                                                <div className="mt-4 flex items-center justify-between border-t border-zinc-100 pt-2.5">
-                                                                    <span className="text-[9px] font-mono tracking-wider text-zinc-400 uppercase">
-                                                                        {getTemplateComponentSummary(tpl.components)}
-                                                                    </span>
-                                                                    <span className={`text-[9px] font-mono tracking-wider font-semibold px-2 py-0.5 rounded border uppercase ${
-                                                                        tpl.category?.toUpperCase() === 'MARKETING' 
-                                                                            ? 'bg-zinc-50 text-zinc-650 border-zinc-200/60' 
-                                                                            : 'bg-zinc-100/50 text-zinc-800 border-zinc-200/80'
-                                                                    }`}>
-                                                                        {tpl.category?.toLowerCase() || 'marketing'}
-                                                                    </span>
-                                                                </div>
+                                                                <span className="flex w-full items-start justify-between gap-2">
+                                                                    <span className="min-w-0 break-words text-sm font-semibold" title={tpl.name}>{tpl.name}</span>
+                                                                    {campaign.template_name === tpl.name && campaign.template_language === tpl.language && <Check className="size-4 shrink-0 text-blue-700" />}
+                                                                </span>
+                                                                <span className="line-clamp-3 break-words text-xs leading-relaxed text-slate-700">
+                                                                    {tpl.components?.find(component => component.type === 'BODY')?.text || 'No preview'}
+                                                                </span>
+                                                                <span className="mt-auto flex flex-wrap gap-x-2 pt-1 text-xs text-slate-600">
+                                                                    <span className="capitalize">{tpl.category?.toLowerCase() || 'Template'}</span>
+                                                                    <span>{tpl.language}</span>
+                                                                </span>
                                                             </button>
                                                         ))}
                                                         {filteredApprovedTemplates.length === 0 && (
-                                                            <div className="text-xs text-zinc-500 text-center py-8 col-span-2 font-mono">
+                                                            <div className="text-xs text-zinc-500 text-center py-8 col-span-full">
                                                                 No approved templates found matching filters.
                                                             </div>
                                                         )}
@@ -2245,12 +2195,12 @@ const renderLivePreview = () => {
                                         </div>
 
                                         {/* Content Setup Panel */}
-                                        {selectedTemplate && (
-                                            <div className="bg-white rounded-2xl border border-zinc-200/80 p-6 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-5">
-                                                <div className="flex items-start justify-between gap-3 border-b border-zinc-100 pb-3.5">
+                                        {selectedTemplate && (variables.length > 0 || needsHeaderMedia || dynamicUrlButtons.length > 0) && (
+                                            <div className="space-y-4">
+                                                <div className="flex items-start justify-between gap-3">
                                                     <div>
                                                         <h2 className="text-base font-bold text-zinc-950">Content setup</h2>
-                                                        <p className="text-xs text-zinc-400 mt-1 font-sans">Map template placeholders to contact fields or fixed values.</p>
+                                                        <p className="mt-1 text-sm text-slate-600">{variables.length ? "Map placeholders to contact fields or fixed values." : "Complete the required template fields."}</p>
                                                     </div>
                                                     <span className={`shrink-0 rounded px-2.5 py-0.5 text-[10px] font-mono font-bold border uppercase ${
                                                         mappedVariableCount === variables.length 
@@ -2262,11 +2212,6 @@ const renderLivePreview = () => {
                                                 </div>
 
                                                 <div className="space-y-5">
-                                                    <div className="rounded-lg bg-zinc-50 px-4 py-3 border border-zinc-150 flex items-center justify-between text-xs font-mono">
-                                                        <span className="font-semibold text-zinc-800">{selectedTemplate.name}</span>
-                                                        <span className="text-zinc-500 lowercase tracking-wide">{selectedTemplate.category?.toLowerCase() || 'Template'} · {selectedTemplate.language}</span>
-                                                    </div>
-
                                                     {needsHeaderMedia && (
                                                         <div className="rounded-xl border border-zinc-150 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.01)] space-y-4">
                                                             <div className="flex items-start gap-3">
@@ -2399,26 +2344,13 @@ const renderLivePreview = () => {
                                                     {variables.length > 0 && (
                                                         <div className="border-t border-zinc-100 pt-4">
                                                             <h3 className="text-sm font-semibold text-zinc-900 font-sans">Body variables</h3>
-                                                            <p className="mt-1 text-xs text-zinc-550 font-sans">Choose where each placeholder value should come from.</p>
                                                         </div>
                                                     )}
 
                                                     {variables.length > 0 ? variables.map((variable) => (
-                                                        <div key={variable.key} className={`rounded-xl border p-4 transition-all ${
-                                                            isVariableMapped(variable) 
-                                                                ? 'border-zinc-200 bg-zinc-50/30' 
-                                                                : 'border-zinc-100 bg-white'
-                                                        }`}>
-                                                            <div className="mb-4 flex items-center justify-between gap-3">
-                                                                <div className="flex min-w-0 items-center gap-3">
-                                                                    <span className="flex h-7 min-w-7 items-center justify-center rounded bg-zinc-900 px-2 font-mono text-[10px] font-semibold text-white">
-                                                                        {variable.token}
-                                                                    </span>
-                                                                    <div>
-                                                                        <p className="text-xs font-semibold capitalize text-zinc-905 font-sans">{variable.label}</p>
-                                                                        <p className="text-[10px] text-zinc-400 font-sans">Choose the value sent to each recipient</p>
-                                                                    </div>
-                                                                </div>
+                                                        <div key={variable.key} className="w-full max-w-md rounded-xl bg-slate-50 p-4">
+                                                            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                                                <p className="text-sm font-semibold text-slate-900">{variable.label}</p>
                                                                 {isVariableMapped(variable) ? (
                                                                     <span className="text-[10px] font-mono tracking-wider font-semibold text-zinc-650 bg-zinc-100 px-2 py-0.5 rounded uppercase">Mapped</span>
                                                                 ) : (
@@ -2426,7 +2358,7 @@ const renderLivePreview = () => {
                                                                 )}
                                                             </div>
 
-                                                            <div className="grid grid-cols-2 gap-2">
+                                                            <div className="flex flex-wrap gap-2">
                                                                 {[
                                                                     ['name', 'Contact name'],
                                                                     ['phone', 'Phone number'],
@@ -2436,11 +2368,12 @@ const renderLivePreview = () => {
                                                                     <button
                                                                         key={value}
                                                                         type="button"
+                                                                        aria-pressed={campaign.variable_mapping[variable.key] === value}
                                                                         onClick={() => handleVariableMapChange(variable.key, value)}
-                                                                        className={`rounded-lg border px-3 py-2 text-left text-xs font-medium transition-all active:scale-[0.98] ${
+                                                                        className={`rounded-lg px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${
                                                                             campaign.variable_mapping[variable.key] === value 
-                                                                                ? 'border-black bg-black text-white font-semibold' 
-                                                                                : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50/50'
+                                                                                ? 'bg-blue-100 font-semibold text-blue-900'
+                                                                                : 'bg-white text-slate-700 hover:bg-slate-200'
                                                                         }`}
                                                                     >
                                                                         {label}
@@ -2450,31 +2383,46 @@ const renderLivePreview = () => {
 
                                                             {availableCustomFields.length > 0 && (
                                                                 <div className="mt-3">
-                                                                    <label className="mb-1 block text-[10px] font-medium text-zinc-400 uppercase tracking-wider font-mono">Or use another contact field</label>
-                                                                    <select
-                                                                        className="h-9 w-full rounded-lg border-zinc-200 bg-white text-xs text-zinc-700 focus:border-black focus:ring-0 transition-all"
-                                                                        value={campaign.variable_mapping[variable.key]?.startsWith('field:') ? campaign.variable_mapping[variable.key] : ''}
-                                                                        onChange={e => e.target.value && handleVariableMapChange(variable.key, e.target.value)}
+                                                                    <label htmlFor={`broadcast-variable-field-${variable.key}`} className="mb-1 block text-xs font-medium text-slate-700">Other contact field</label>
+                                                                    <Listbox
+                                                                        value={campaign.variable_mapping[variable.key]?.startsWith('field:') ? campaign.variable_mapping[variable.key].slice(6) : ''}
+                                                                        onChange={field => handleVariableMapChange(variable.key, `field:${field}`)}
                                                                     >
-                                                                        <option value="">Choose contact field</option>
-                                                                        {availableCustomFields.map(field => (
-                                                                            <option key={field} value={`field:${field}`}>{field}</option>
-                                                                        ))}
-                                                                    </select>
+                                                                        <ListboxButton
+                                                                            id={`broadcast-variable-field-${variable.key}`}
+                                                                            className="flex h-10 w-full max-w-60 items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 text-left text-sm text-slate-800 outline-none hover:border-slate-300 focus-visible:ring-2 focus-visible:ring-blue-600"
+                                                                        >
+                                                                            <span className="truncate">
+                                                                                {campaign.variable_mapping[variable.key]?.startsWith('field:')
+                                                                                    ? campaign.variable_mapping[variable.key].slice(6)
+                                                                                    : 'Choose contact field'}
+                                                                            </span>
+                                                                            <ChevronDown className="size-4 shrink-0 text-slate-500" />
+                                                                        </ListboxButton>
+                                                                        <ListboxOptions
+                                                                            anchor="bottom start"
+                                                                            aria-label={`Contact field for ${variable.token}`}
+                                                                            className="z-50 max-h-56 w-[var(--button-width)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg outline-none [--anchor-gap:6px]"
+                                                                        >
+                                                                            {availableCustomFields.map(field => (
+                                                                                <ListboxOption key={field} value={field} className="group flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-sm text-slate-700 data-[focus]:bg-slate-100 data-[selected]:font-semibold data-[selected]:text-blue-800">
+                                                                                    <span className="min-w-0 break-all">{field}</span>
+                                                                                    <Check className="invisible size-4 shrink-0 group-data-[selected]:visible" />
+                                                                                </ListboxOption>
+                                                                            ))}
+                                                                        </ListboxOptions>
+                                                                    </Listbox>
                                                                 </div>
                                                             )}
 
                                                             {campaign.variable_mapping[variable.key] === 'custom' && (
                                                                 <div className="mt-3">
-                                                                    <label className="mb-1 block text-[10px] font-medium text-zinc-400 uppercase tracking-wider font-mono">Fixed value</label>
+                                                                    <label htmlFor={`broadcast-variable-text-${variable.key}`} className="mb-1 block text-xs font-medium text-slate-700">Fixed value</label>
                                                                     <input
                                                                         type="text"
                                                                         placeholder={`Value for ${variable.token}`}
-                                                                        className={`h-9 w-full rounded-lg text-xs border ${
-                                                                            String(customTexts[variable.key] || '').trim() 
-                                                                                ? 'border-zinc-205 focus:border-black focus:ring-0 bg-white' 
-                                                                                : 'border-amber-250 bg-amber-50/20 focus:border-amber-400 focus:ring-0'
-                                                                        } transition-all`}
+                                                                        id={`broadcast-variable-text-${variable.key}`}
+                                                                        className="h-9 w-full max-w-72 rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-800 focus-visible:outline-2 focus-visible:outline-blue-600"
                                                                         value={customTexts[variable.key] || ''}
                                                                         onChange={e => setCustomTexts({ ...customTexts, [variable.key]: e.target.value })}
                                                                     />
@@ -2482,22 +2430,21 @@ const renderLivePreview = () => {
                                                                 </div>
                                                             )}
                                                         </div>
-                                                    )) : (
-                                                        <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/50 py-8 text-center text-xs text-zinc-400 font-mono">
-                                                            This template has no variables.
-                                                        </div>
-                                                    )}
+                                                    )) : null}
                                                 </div>
                                             </div>
                                         )}
                                     </div>
-                                </div>
+                                <aside className="min-w-0 space-y-3 lg:sticky lg:top-6">
+                                    <h2 id="broadcast-live-preview" className="scroll-mt-24 text-base font-semibold text-slate-900">Live preview</h2>
+                                    {renderLivePreview()}
+                                </aside>
                             </div>
                         )}
 
                         {currentStep === 4 && (
                             <div data-tour="broadcast-cost" className="mx-auto grid max-w-5xl gap-8 p-4 sm:p-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(360px,1.1fr)] lg:p-8">
-                                <div className="lg:sticky lg:top-6 lg:self-start">{renderLivePreview()}</div>
+                                <div className="min-w-0 space-y-3 lg:sticky lg:top-6 lg:self-start"><h2 className="text-base font-semibold text-slate-900">Message preview</h2>{renderLivePreview()}</div>
                                 <div className="space-y-5">
                                 <div>
                                     <h2 className="text-2xl font-semibold text-gray-950">Review and launch</h2>
@@ -2599,7 +2546,7 @@ const renderLivePreview = () => {
                                     )}
                                     <button
                                         data-tour="broadcast-send"
-                                        disabled={isSending || isEstimating || (billingEstimate && !billingEstimate.can_launch)}
+                                        disabled={audienceOverLimit || isSending || isEstimating || (billingEstimate && !billingEstimate.can_launch)}
                                         onClick={handleLaunch}
                                         className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-[#0070d1] px-5 text-base font-semibold text-white shadow-sm transition-colors hover:bg-[#0064b7] disabled:cursor-not-allowed disabled:opacity-50"
                                     >
@@ -2631,7 +2578,8 @@ const renderLivePreview = () => {
                             {currentStep < 4 && (
                                 <button
                                     onClick={handleNext}
-                                    className="flex h-10 items-center gap-2 rounded-full bg-[#0070d1] px-5 text-sm font-semibold text-white hover:bg-[#0064b7]"
+                                    disabled={currentStep === 2 && audienceOverLimit}
+                                    className="flex h-10 items-center gap-2 rounded-full bg-[#0070d1] px-5 text-sm font-semibold text-white hover:bg-[#0064b7] disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                     Continue <ArrowRight className="h-4 w-4" />
                                 </button>

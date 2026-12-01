@@ -6,6 +6,7 @@ import {
   createNumberRequest,
   getAccounts,
   getAccountMessagingLimits,
+  getAccountQualityHistory,
   getCrmAccountMessagingLimits,
   addMetaAccount,
   deleteAccount,
@@ -41,6 +42,7 @@ router.post("/number-requests", authMiddleware, createNumberRequest);
 
 router.get("/accounts", authMiddleware, getAccounts);
 router.get("/accounts/:id/messaging-limits", authMiddleware, getAccountMessagingLimits);
+router.get("/accounts/:id/quality-history", authMiddleware, getAccountQualityHistory);
 router.get("/crm/accounts/:id/messaging-limits", getCrmAccountMessagingLimits);
 router.post("/accounts/meta", authMiddleware, addMetaAccount);
 router.get("/offboarding", ...offboardingAuth, listWhatsAppOffboarding);

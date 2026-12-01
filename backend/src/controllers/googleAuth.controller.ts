@@ -51,7 +51,7 @@ export async function getGoogleStatus(req: Request, res: Response) {
 
     const { data: integration } = await supabase
       .from("w_integrations")
-      .select("connected_email, updated_at")
+      .select("connected_email, updated_at, refresh_token_encrypted")
       .eq("organization_id", orgId)
       .eq("provider", "google_calendar")
       .maybeSingle();
@@ -61,7 +61,8 @@ export async function getGoogleStatus(req: Request, res: Response) {
     }
 
     return res.json({
-      connected: true,
+      connected: Boolean(integration.refresh_token_encrypted),
+      reconnectRequired: !integration.refresh_token_encrypted,
       connectedEmail: integration.connected_email || "Google Account",
       updatedAt: integration.updated_at,
     });
