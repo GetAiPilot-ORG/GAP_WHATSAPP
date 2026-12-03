@@ -58,6 +58,16 @@ const socket = io(BACKEND_BASE, {
 const API_BASE = `${BACKEND_BASE}/api`;
 const AGENT_SETTINGS_ITEM_TYPE = '__agent_settings';
 const MUTED_UNTIL_LABEL_PREFIX = 'muted_until:';
+
+function getOrCreateWhatsAppSessionId() {
+    const existing = localStorage.getItem('whatsapp_session_id');
+    if (existing && existing !== 'dashboard_session') {
+        return existing;
+    }
+    const generated = `session_${Math.random().toString(36).slice(2, 11)}`;
+    localStorage.setItem('whatsapp_session_id', generated);
+    return generated;
+}
 const ACTIVE_CHAT_SYNC_MS = 30000;
 const CHAT_LIST_SYNC_MS = 30000;
 const CUSTOMER_SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -877,6 +887,7 @@ export default function LiveChat() {
         return {
             id: m.id,
             wa_message_id: m.wa_message_id,
+            clientMessageId: m.clientMessageId || m.client_message_id || m.content?.client_message_id || m.metadata?.client_message_id || null,
             createdAt,
             text: typeof captionOrText === 'string' ? captionOrText : String(captionOrText || ''),
             mediaUrl,
@@ -931,23 +942,66 @@ export default function LiveChat() {
                 if (key) seen.add(key)
                 next.push(msg)
             }
+
+            // Preserve active in-flight optimistic messages (< 60s old) that haven't been reconciled yet
+            const now = Date.now()
+            for (const cur of current) {
+                if (cur.optimistic && (cur.status === 'sending' || cur.status === 'sent')) {
+                    const age = now - (cur.createdAt?.getTime?.() || now)
+                    if (age < 60000) {
+                        const alreadyInNext = next.some(n => 
+                            (cur.clientMessageId && n.clientMessageId && cur.clientMessageId === n.clientMessageId) ||
+                            (cur.wa_message_id && n.wa_message_id && cur.wa_message_id === n.wa_message_id) ||
+                            (cur.text && n.text && cur.text.trim() === n.text.trim() && Math.abs((cur.createdAt?.getTime?.() || 0) - (n.createdAt?.getTime?.() || 0)) < 30000)
+                        )
+                        if (!alreadyInNext) {
+                            next.push(cur)
+                        }
+                    }
+                }
+            }
+
             return next.sort((a, b) => (a.createdAt?.getTime?.() || 0) - (b.createdAt?.getTime?.() || 0))
         }
 
         const merged = [...current]
         for (const msg of list) {
-            const key = getMessageKey(msg)
             const idx = merged.findIndex(item => {
+                // 1. Exact clientMessageId match
+                if (msg.clientMessageId && item.clientMessageId && msg.clientMessageId === item.clientMessageId) return true
+
+                // 2. Exact wa_message_id match
+                if (msg.wa_message_id && item.wa_message_id && msg.wa_message_id === item.wa_message_id) return true
+
+                // 3. Exact database ID match
+                if (msg.id && item.id && String(msg.id) === String(item.id)) return true
+
+                // 4. Unified message key match
+                const key = getMessageKey(msg)
                 const itemKey = getMessageKey(item)
                 if (key && itemKey && itemKey === key) return true
-                const sameClientId = msg.clientMessageId && item.clientMessageId && msg.clientMessageId === item.clientMessageId
-                if (sameClientId) return true
-                const bothOutboundText = item.sender === 'agent' && msg.sender === 'agent' && item.text && item.text === msg.text
+
+                // 5. Match outbound text (optimistic bubble reconciling with incoming socket or DB confirm)
+                const bothOutbound = (item.sender === 'agent' || item.direction === 'outbound') && 
+                                     (msg.sender === 'agent' || msg.direction === 'outbound')
+                const textMatch = item.text && msg.text && item.text.trim() === msg.text.trim()
                 const timeDelta = Math.abs((item.createdAt?.getTime?.() || 0) - (msg.createdAt?.getTime?.() || 0))
-                return bothOutboundText && item.optimistic && timeDelta < 15000
+                
+                return bothOutbound && textMatch && timeDelta < 30000
             })
-            if (idx >= 0) merged[idx] = { ...merged[idx], ...msg, optimistic: false }
-            else merged.push(msg)
+
+            if (idx >= 0) {
+                merged[idx] = { 
+                    ...merged[idx], 
+                    ...msg, 
+                    optimistic: false, 
+                    clientMessageId: merged[idx].clientMessageId || msg.clientMessageId || null,
+                    wa_message_id: msg.wa_message_id || merged[idx].wa_message_id || null,
+                    id: (msg.id && !String(msg.id).startsWith('socket-') && !String(msg.id).startsWith('client-')) ? msg.id : merged[idx].id
+                }
+            } else {
+                merged.push(msg)
+            }
         }
 
         merged.sort((a, b) => (a.createdAt?.getTime?.() || 0) - (b.createdAt?.getTime?.() || 0))
@@ -959,7 +1013,7 @@ export default function LiveChat() {
         return {
             id: msg.message_id || msg.id || msg.wa_message_id || `socket-${createdAt.getTime()}`,
             wa_message_id: msg.wa_message_id || null,
-            clientMessageId: msg.client_message_id || msg.content?.client_message_id || msg.metadata?.client_message_id || null,
+            clientMessageId: msg.client_message_id || msg.clientMessageId || msg.content?.client_message_id || msg.metadata?.client_message_id || null,
             createdAt,
             text: msg.text || msg.content?.text || msg.content?.caption || '',
             sender: msg.sender || 'user',
@@ -1889,11 +1943,7 @@ export default function LiveChat() {
         });
 
         // Initialize Session (join once)
-        let sessionId = localStorage.getItem('whatsapp_session_id');
-        if (!sessionId) {
-            sessionId = 'dashboard_session'; // Persistent default session
-            localStorage.setItem('whatsapp_session_id', sessionId);
-        }
+        const sessionId = getOrCreateWhatsAppSessionId();
         if (!socket.connected) {
             socket.connect();
         }
@@ -2144,7 +2194,7 @@ export default function LiveChat() {
             setIsAudioPanelOpen(false)
 
             try {
-                const sessionId = localStorage.getItem('whatsapp_session_id') || 'dashboard_session'
+                const sessionId = getOrCreateWhatsAppSessionId()
                 const form = new FormData()
                 form.append('conversation_id', selectedChat.id)
                 form.append('file', pendingAudio.file)
@@ -2204,7 +2254,7 @@ export default function LiveChat() {
             setSelectedFile(null)
 
             try {
-                const sessionId = localStorage.getItem('whatsapp_session_id') || 'dashboard_session'
+                const sessionId = getOrCreateWhatsAppSessionId()
                 const form = new FormData()
                 form.append('file', selectedFile)
                 form.append('caption', captionToSend)
@@ -2260,7 +2310,7 @@ export default function LiveChat() {
         setReplyingTo(null)
 
         try {
-            const sessionId = localStorage.getItem('whatsapp_session_id') || 'dashboard_session'
+            const sessionId = getOrCreateWhatsAppSessionId()
 
             if (!navigator.onLine) {
                 const offlineDraft = {
@@ -2696,7 +2746,7 @@ export default function LiveChat() {
             }])
         }
         try {
-            const sessionId = localStorage.getItem('whatsapp_session_id') || 'dashboard_session'
+            const sessionId = getOrCreateWhatsAppSessionId()
             for (const conversationId of forwardSelectedIds) {
                 const res = await fetch(`${API_BASE}/conversations/${conversationId}/send`, {
                     method: 'POST',
@@ -3205,7 +3255,7 @@ export default function LiveChat() {
     }
 
     const requestFreshQr = () => {
-        const sessionId = localStorage.getItem('whatsapp_session_id') || 'dashboard_session';
+        const sessionId = getOrCreateWhatsAppSessionId();
         if (!socket.connected) socket.connect();
         socket.emit('request_qr', sessionId, memberProfile?.organization_id);
     };

@@ -16,6 +16,8 @@ import {
     GROUP_NAME_TTL_MS,
     classifyBaileysDisconnect,
     markBaileysRuntimeStarted,
+    unwrapBaileysMessage,
+    createSerializedSaveCreds,
 } from './whatsapp.service.js';
 import { processFlowEngine } from './flows.service.js';
 import { applyReactionUpdate } from './messages.sender.js';
@@ -203,12 +205,8 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
         const { version, isLatest } = await fetchLatestBaileysVersion();
         console.log(`using WA v${version.join(".")}, isLatest: ${isLatest}`);
 
-        // Create a logger that's silent to avoid noise
-        // Using the logger imported from whatsapp.service.js
-
-        // Store messages for retry mechanism (fixes "Waiting for this message" issue)
-        const msgRetryCounterCache = new Map<string, number>();
-
+        // Let Baileys use its built-in NodeCache for msgRetryCounterCache (supports .del/.flushAll/TTL)
+        // and disable syncFullHistory to avoid flooding the Signal ratchet right after QR pairing.
         const sock = makeWASocket({
             version,
             auth: {
@@ -220,8 +218,8 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
             browser: Browsers.ubuntu('Chrome'),
             // Keep WebSocket alive across idle NAT/proxy intervals
             keepAliveIntervalMs: 30000,
-            // Enable history sync
-            syncFullHistory: true,
+            // Avoid full history sync burst on connect (prevents Bad MAC / Signal ratchet corruption)
+            syncFullHistory: false,
             // Needed to receive events for messages sent by this logged-in account
             emitOwnEvents: true,
             // QR will be handled via socket.emit to frontend
@@ -232,8 +230,6 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
             markOnlineOnConnect: true,
             // Generate high-quality link preview
             generateHighQualityLinkPreview: true,
-            // Retry message handling
-            msgRetryCounterCache: msgRetryCounterCache as any,
             // CRITICAL: This callback is called when a message needs to be resent
             getMessage: async (key) => {
                 // Try to get message from database if we stored it
@@ -257,7 +253,8 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
             logger,
         });
 
-        sock.ev.on("creds.update", saveCreds);
+        const serializedSaveCreds = createSerializedSaveCreds(saveCreds);
+        sock.ev.on("creds.update", serializedSaveCreds);
 
         // Keep a small cache for account id for this socket.
         let cachedWaAccountId: string | null = null;
@@ -454,6 +451,22 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                     const remoteJid = msg.key.remoteJid || "";
                     if (!remoteJid) continue;
 
+                    // Ignore status broadcast; keep groups and newsletters.
+                    if (remoteJid === 'status@broadcast') continue;
+
+                    // Unwrap content BEFORE deduplicating so undecrypted CIPHERTEXT stubs (e.g. Bad MAC before retry)
+                    // are never added to processedBaileysMessages and blocking the subsequent decrypted retry.
+                    const { content: unwrappedMessage, msgType } = unwrapBaileysMessage(msg.message);
+                    if (!msgType || !unwrappedMessage) {
+                        if (!isHistorySync) {
+                            const rawKeys = Object.keys(msg.message || {});
+                            console.warn(
+                                `⚠️ [Baileys] Skipping message with empty/undecrypted content: jid=${remoteJid} id=${msg.key.id || ''} stubType=${(msg as any)?.messageStubType ?? 'none'} rawKeys=${rawKeys.join(',') || 'none'}`
+                            );
+                        }
+                        continue;
+                    }
+
                     if (!isOutbound && msg.key?.id) {
                         const mid = msg.key.id;
                         if (processedBaileysMessages.has(mid)) continue;
@@ -472,11 +485,8 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                     }
 
                     if (!isHistorySync) {
-                        console.log(`   â†³ jid=${remoteJid} fromMe=${isOutbound} id=${msg.key.id || ''}`);
+                        console.log(`   â†³ jid=${remoteJid} fromMe=${isOutbound} id=${msg.key.id || ''} type=${msgType}`);
                     }
-
-                    // Ignore status broadcast; keep groups and newsletters.
-                    if (remoteJid === 'status@broadcast') continue;
 
                     const msgKeyAny = msg.key as any;
                     let identity = contactDirectory.resolveMessageIdentity({
@@ -495,16 +505,13 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                     const isNewsletter = identity.isNewsletter;
                     let contactWaId = identity.contactWaId;
 
-                    const msgType = Object.keys(msg.message || {})[0] || '';
-                    if (!msgType) continue;
-
                     let normalizedType: 'text' | 'image' | 'video' | 'audio' | 'document' | 'sticker' = 'text';
                     let captionText = '';
                     let previewText = '';
 
                     // Reactions must patch the target message, not render as a new bubble.
                     if (msgType === 'reactionMessage') {
-                        const reaction = (msg.message as any)?.reactionMessage;
+                        const reaction = (unwrappedMessage as any)?.reactionMessage;
                         const targetWaId = reaction?.key?.id || null;
                         const emoji = typeof reaction?.text === 'string' ? reaction.text.trim() : '';
                         const from = String((msg.key as any)?.participant || (msg as any)?.participant || contactWaId || 'unknown');
@@ -545,23 +552,23 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                     }
 
                     if (msgType === 'conversation') {
-                        captionText = msg.message?.conversation || '';
+                        captionText = unwrappedMessage?.conversation || '';
                         previewText = captionText;
                     } else if (msgType === 'extendedTextMessage') {
-                        captionText = msg.message?.extendedTextMessage?.text || '';
+                        captionText = unwrappedMessage?.extendedTextMessage?.text || '';
                         previewText = captionText;
                     } else if (msgType === 'imageMessage') {
                         normalizedType = 'image';
-                        captionText = msg.message?.imageMessage?.caption || '';
+                        captionText = unwrappedMessage?.imageMessage?.caption || '';
                         previewText = captionText || '[Image]';
                     } else if (msgType === 'videoMessage') {
                         normalizedType = 'video';
-                        captionText = msg.message?.videoMessage?.caption || '';
+                        captionText = unwrappedMessage?.videoMessage?.caption || '';
                         previewText = captionText || '[Video]';
                     } else if (msgType === 'documentMessage') {
                         normalizedType = 'document';
-                        const fileName = msg.message?.documentMessage?.fileName || '';
-                        const docCaption = (msg.message as any)?.documentMessage?.caption || '';
+                        const fileName = unwrappedMessage?.documentMessage?.fileName || '';
+                        const docCaption = (unwrappedMessage as any)?.documentMessage?.caption || '';
                         captionText = docCaption;
                         previewText = docCaption || fileName || '[Document]';
                     } else if (msgType === 'audioMessage') {
@@ -572,18 +579,67 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                         normalizedType = 'sticker';
                         captionText = '';
                         previewText = '[Sticker]';
+                    } else if (msgType === 'buttonsResponseMessage') {
+                        captionText =
+                            unwrappedMessage?.buttonsResponseMessage?.selectedDisplayText ||
+                            unwrappedMessage?.buttonsResponseMessage?.selectedButtonId ||
+                            '';
+                        previewText = captionText || '[Button Reply]';
+                    } else if (msgType === 'listResponseMessage') {
+                        captionText =
+                            unwrappedMessage?.listResponseMessage?.title ||
+                            unwrappedMessage?.listResponseMessage?.singleSelectReply?.selectedRowId ||
+                            '';
+                        previewText = captionText || '[List Reply]';
+                    } else if (msgType === 'templateButtonReplyMessage') {
+                        captionText =
+                            unwrappedMessage?.templateButtonReplyMessage?.selectedDisplayText ||
+                            unwrappedMessage?.templateButtonReplyMessage?.selectedId ||
+                            '';
+                        previewText = captionText || '[Template Reply]';
+                    } else if (msgType === 'interactiveResponseMessage') {
+                        const nativeParams = unwrappedMessage?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson;
+                        let parsedInteractive = '';
+                        if (typeof nativeParams === 'string') {
+                            try {
+                                const parsed = JSON.parse(nativeParams);
+                                parsedInteractive = parsed?.display_text || parsed?.id || '';
+                            } catch {
+                                parsedInteractive = '';
+                            }
+                        }
+                        captionText =
+                            unwrappedMessage?.interactiveResponseMessage?.body?.text ||
+                            parsedInteractive ||
+                            '';
+                        previewText = captionText || '[Interactive Reply]';
+                    } else if (msgType === 'locationMessage') {
+                        const loc = unwrappedMessage?.locationMessage;
+                        const locLabel = [loc?.name, loc?.address].filter(Boolean).join(' - ');
+                        const coords =
+                            loc?.degreesLatitude != null && loc?.degreesLongitude != null
+                                ? `${loc.degreesLatitude}, ${loc.degreesLongitude}`
+                                : '';
+                        captionText = locLabel ? `[Location] ${locLabel}${coords ? ` (${coords})` : ''}` : (coords ? `[Location] ${coords}` : '[Location]');
+                        previewText = captionText;
                     } else {
-                        // Unknown/unsupported message types: ignore instead of persisting provider keys like [stickerMessage]
+                        // Unknown/unsupported message types: ignore instead of persisting provider keys, but log for visibility
+                        if (!isHistorySync) {
+                            console.warn(`⚠️ [Baileys] Ignored unsupported msgType=${msgType} jid=${remoteJid} id=${msg.key.id || ''}`);
+                        }
                         continue;
                     }
 
                     const contextInfo =
-                        (msg.message as any)?.extendedTextMessage?.contextInfo ||
-                        (msg.message as any)?.imageMessage?.contextInfo ||
-                        (msg.message as any)?.videoMessage?.contextInfo ||
-                        (msg.message as any)?.documentMessage?.contextInfo ||
-                        (msg.message as any)?.audioMessage?.contextInfo ||
-                        (msg.message as any)?.stickerMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.extendedTextMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.imageMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.videoMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.documentMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.audioMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.stickerMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.buttonsResponseMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.listResponseMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.locationMessage?.contextInfo ||
                         null;
                     const isForwarded = !!(contextInfo?.isForwarded || Number(contextInfo?.forwardingScore || 0) > 0);
 
@@ -676,7 +732,7 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                         forwarded: isForwarded,
                         forwarding_score: Number(contextInfo?.forwardingScore || 0) || 0,
                     };
-                    if (['image', 'video', 'document', 'audio', 'sticker'].includes(normalizedType) && msg.message) {
+                    if (['image', 'video', 'document', 'audio', 'sticker'].includes(normalizedType) && unwrappedMessage) {
                         try {
                             let inner: any = null;
                             let streamType: any = null;
@@ -684,27 +740,27 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                             let fileName = `${normalizedType}-${msg.key.id || crypto.randomUUID()}`;
 
                             if (msgType === 'imageMessage') {
-                                inner = msg.message.imageMessage;
+                                inner = unwrappedMessage.imageMessage;
                                 streamType = 'image';
                                 mimeType = inner?.mimetype || 'image/jpeg';
                                 fileName = `image-${msg.key.id || crypto.randomUUID()}.jpg`;
                             } else if (msgType === 'videoMessage') {
-                                inner = msg.message.videoMessage;
+                                inner = unwrappedMessage.videoMessage;
                                 streamType = 'video';
                                 mimeType = inner?.mimetype || 'video/mp4';
                                 fileName = `video-${msg.key.id || crypto.randomUUID()}.mp4`;
                             } else if (msgType === 'audioMessage') {
-                                inner = msg.message.audioMessage;
+                                inner = unwrappedMessage.audioMessage;
                                 streamType = 'audio';
                                 mimeType = inner?.mimetype || 'audio/ogg';
                                 fileName = `audio-${msg.key.id || crypto.randomUUID()}.ogg`;
                             } else if (msgType === 'documentMessage') {
-                                inner = msg.message.documentMessage;
+                                inner = unwrappedMessage.documentMessage;
                                 streamType = 'document';
                                 mimeType = inner?.mimetype || 'application/octet-stream';
                                 fileName = inner?.fileName || fileName;
                             } else if (msgType === 'stickerMessage') {
-                                inner = (msg.message as any).stickerMessage;
+                                inner = (unwrappedMessage as any).stickerMessage;
                                 streamType = 'sticker';
                                 mimeType = inner?.mimetype || 'image/webp';
                                 fileName = `sticker-${msg.key.id || crypto.randomUUID()}.webp`;
@@ -1563,7 +1619,7 @@ function autoInitializeSessions() {
     try {
         const entries = fs.readdirSync(authDir, { withFileTypes: true });
         for (const entry of entries) {
-            if (entry.isDirectory() && entry.name.startsWith('session_')) {
+            if (entry.isDirectory() && (entry.name.startsWith('session_') || entry.name === 'dashboard_session')) {
                 const sessionId = entry.name;
                 const credsFile = path.join(authDir, sessionId, 'creds.json');
                 if (!fs.existsSync(credsFile)) {
