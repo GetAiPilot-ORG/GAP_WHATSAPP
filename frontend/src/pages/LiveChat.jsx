@@ -58,6 +58,16 @@ const socket = io(BACKEND_BASE, {
 const API_BASE = `${BACKEND_BASE}/api`;
 const AGENT_SETTINGS_ITEM_TYPE = '__agent_settings';
 const MUTED_UNTIL_LABEL_PREFIX = 'muted_until:';
+
+function getOrCreateWhatsAppSessionId() {
+    const existing = localStorage.getItem('whatsapp_session_id');
+    if (existing && existing !== 'dashboard_session') {
+        return existing;
+    }
+    const generated = `session_${Math.random().toString(36).slice(2, 11)}`;
+    localStorage.setItem('whatsapp_session_id', generated);
+    return generated;
+}
 const ACTIVE_CHAT_SYNC_MS = 30000;
 const CHAT_LIST_SYNC_MS = 30000;
 const CUSTOMER_SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -1933,11 +1943,7 @@ export default function LiveChat() {
         });
 
         // Initialize Session (join once)
-        let sessionId = localStorage.getItem('whatsapp_session_id');
-        if (!sessionId) {
-            sessionId = 'dashboard_session'; // Persistent default session
-            localStorage.setItem('whatsapp_session_id', sessionId);
-        }
+        const sessionId = getOrCreateWhatsAppSessionId();
         if (!socket.connected) {
             socket.connect();
         }
@@ -2188,7 +2194,7 @@ export default function LiveChat() {
             setIsAudioPanelOpen(false)
 
             try {
-                const sessionId = localStorage.getItem('whatsapp_session_id') || 'dashboard_session'
+                const sessionId = getOrCreateWhatsAppSessionId()
                 const form = new FormData()
                 form.append('conversation_id', selectedChat.id)
                 form.append('file', pendingAudio.file)
@@ -2248,7 +2254,7 @@ export default function LiveChat() {
             setSelectedFile(null)
 
             try {
-                const sessionId = localStorage.getItem('whatsapp_session_id') || 'dashboard_session'
+                const sessionId = getOrCreateWhatsAppSessionId()
                 const form = new FormData()
                 form.append('file', selectedFile)
                 form.append('caption', captionToSend)
@@ -2304,7 +2310,7 @@ export default function LiveChat() {
         setReplyingTo(null)
 
         try {
-            const sessionId = localStorage.getItem('whatsapp_session_id') || 'dashboard_session'
+            const sessionId = getOrCreateWhatsAppSessionId()
 
             if (!navigator.onLine) {
                 const offlineDraft = {
@@ -2740,7 +2746,7 @@ export default function LiveChat() {
             }])
         }
         try {
-            const sessionId = localStorage.getItem('whatsapp_session_id') || 'dashboard_session'
+            const sessionId = getOrCreateWhatsAppSessionId()
             for (const conversationId of forwardSelectedIds) {
                 const res = await fetch(`${API_BASE}/conversations/${conversationId}/send`, {
                     method: 'POST',
@@ -3249,7 +3255,7 @@ export default function LiveChat() {
     }
 
     const requestFreshQr = () => {
-        const sessionId = localStorage.getItem('whatsapp_session_id') || 'dashboard_session';
+        const sessionId = getOrCreateWhatsAppSessionId();
         if (!socket.connected) socket.connect();
         socket.emit('request_qr', sessionId, memberProfile?.organization_id);
     };

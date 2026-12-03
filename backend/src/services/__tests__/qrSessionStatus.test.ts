@@ -4,6 +4,8 @@ import { DisconnectReason } from '@whiskeysockets/baileys';
 import {
   classifyBaileysDisconnect,
   findLiveBaileysSessionForAccount,
+  unwrapBaileysMessage,
+  createSerializedSaveCreds,
   sessions,
   sessionPhoneMap,
 } from '../whatsapp.service.js';
@@ -204,5 +206,113 @@ test('AccountHealthService.buildHealthSummary does not mark QR accounts as TOKEN
   });
   assert.equal(health.connection, 'CONNECTED');
   assert.equal(health.messaging, 'SEND_READY');
+});
+
+test('classifyBaileysDisconnect retries transient Stream Errored (ack) before wiping credentials', () => {
+  const first = classifyBaileysDisconnect({
+    statusCode: DisconnectReason.badSession,
+    errorMessage: 'Stream Errored (ack)',
+    attempt: 0,
+  });
+  assert.equal(first.action, 'reconnect');
+  assert.equal(first.clearCredentials, false);
+  assert.equal(first.reason, 'stream_ack_error');
+
+  const second = classifyBaileysDisconnect({
+    statusCode: 500,
+    errorMessage: 'Stream Errored (ack)',
+    attempt: 2,
+  });
+  assert.equal(second.action, 'reconnect');
+  assert.equal(second.clearCredentials, false);
+
+  const repeated = classifyBaileysDisconnect({
+    statusCode: 500,
+    errorMessage: 'Stream Errored (ack)',
+    attempt: 3,
+  });
+  assert.equal(repeated.action, 'clear_and_stop');
+  assert.equal(repeated.clearCredentials, true);
+  assert.equal(repeated.reason, 'bad_session');
+});
+
+test('unwrapBaileysMessage unwraps disappearing, viewOnce, documentWithCaption, deviceSent, and metadata-prefixed messages', () => {
+  const ephemeral = unwrapBaileysMessage({
+    ephemeralMessage: {
+      message: {
+        extendedTextMessage: { text: 'Hello disappearing world' },
+      },
+    },
+  });
+  assert.equal(ephemeral.msgType, 'extendedTextMessage');
+  assert.equal(ephemeral.content?.extendedTextMessage?.text, 'Hello disappearing world');
+
+  const withMetadataFirst = unwrapBaileysMessage({
+    senderKeyDistributionMessage: { groupId: '123@g.us' },
+    messageContextInfo: { deviceListMetadataVersion: 2 },
+    conversation: 'Hi after metadata',
+  });
+  assert.equal(withMetadataFirst.msgType, 'conversation');
+  assert.equal(withMetadataFirst.content?.conversation, 'Hi after metadata');
+
+  const nestedDeviceEphemeral = unwrapBaileysMessage({
+    deviceSentMessage: {
+      destinationJid: '919999999999@s.whatsapp.net',
+      message: {
+        ephemeralMessage: {
+          message: {
+            viewOnceMessageV2: {
+              message: {
+                imageMessage: { caption: 'Nested photo' },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  assert.equal(nestedDeviceEphemeral.msgType, 'imageMessage');
+  assert.equal(nestedDeviceEphemeral.content?.imageMessage?.caption, 'Nested photo');
+
+  const docWithCaption = unwrapBaileysMessage({
+    documentWithCaptionMessage: {
+      message: {
+        documentMessage: { fileName: 'invoice.pdf', caption: 'Here is invoice' },
+      },
+    },
+  });
+  assert.equal(docWithCaption.msgType, 'documentMessage');
+  assert.equal(docWithCaption.content?.documentMessage?.fileName, 'invoice.pdf');
+
+  const empty = unwrapBaileysMessage(undefined);
+  assert.equal(empty.msgType, '');
+  assert.equal(empty.content, null);
+});
+
+test('createSerializedSaveCreds prevents overlapping creds writes and recovers after a write error', async () => {
+  let inFlight = 0;
+  let maxConcurrent = 0;
+  let completed = 0;
+  let calls = 0;
+
+  const save = createSerializedSaveCreds(async () => {
+    calls += 1;
+    inFlight += 1;
+    maxConcurrent = Math.max(maxConcurrent, inFlight);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (calls === 2) {
+        throw new Error('simulated transient disk error');
+      }
+      completed += 1;
+    } finally {
+      inFlight -= 1;
+    }
+  });
+
+  await Promise.all([save(), save(), save(), save()]);
+  assert.equal(calls, 4);
+  assert.equal(completed, 3);
+  assert.equal(maxConcurrent, 1);
 });
 
