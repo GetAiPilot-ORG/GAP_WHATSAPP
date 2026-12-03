@@ -1,3 +1,4 @@
+import InfoHelp from "../components/InfoHelp";
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
@@ -12,7 +13,6 @@ import {
     ChevronRight,
     ChevronDown,
     CheckCircle2,
-    CalendarCheck2,
     Sparkles,
     XCircle,
     Trash2,
@@ -20,7 +20,6 @@ import {
     Copy,
     Check,
     ExternalLink,
-    Share2,
     QrCode,
     Code2,
     Plus,
@@ -696,343 +695,90 @@ export default function ScheduledMeetings() {
         { idx: 0, label: 'Sun' },
     ]
 
+    const secondaryAction = 'inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50';
+
     return (
-        <div className="p-4 sm:p-6 lg:p-8 max-w-[1400px] mx-auto space-y-6">
-            {/* Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-200 pb-5">
-                <div>
-                    <div className="flex items-center gap-2.5">
-                        <div className="p-2 bg-blue-50 text-blue-600 rounded-xl border border-blue-100 shadow-2xs">
-                            <Video className="w-5 h-5 text-blue-600" />
-                        </div>
-                        <div>
-                            <h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">
-                                Scheduled Meetings & Meeting Link Studio
-                            </h1>
-                            <p className="mt-0.5 text-xs sm:text-sm text-gray-500">
-                                Create branded video meeting links, share booking slots with clients, and manage WhatsApp appointments.
-                            </p>
-                        </div>
-                    </div>
+        <div className="mx-auto max-w-[1400px] space-y-5 px-4 py-5 sm:px-6 lg:px-8">
+            <header className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5">
+                    <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 md:text-3xl">Scheduled meetings</h1>
+                    <InfoHelp tutorial="meetings" />
                 </div>
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                    {/* Create Meeting Link Button */}
-                    <button
-                        onClick={() => {
-                            setCreatedMeetingResult(null)
-                            setShowCreateModal(true)
-                        }}
-                        className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                    >
-                        <Plus className="w-3.5 h-3.5" />
-                        Create Meeting Link
-                    </button>
-
-                    {/* Quick Share Link & QR Button */}
-                    <button
-                        onClick={() => setShowQrModal(true)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 shadow-2xs transition-colors"
-                        title="View QR Code & Share options"
-                    >
-                        <QrCode className="w-3.5 h-3.5 text-gray-600" />
-                        Share & QR
-                    </button>
-
-                    {/* Export CSV */}
-                    <button
-                        onClick={handleExportCSV}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 shadow-2xs transition-colors"
-                        title="Export meetings list to CSV"
-                    >
-                        <Download className="w-3.5 h-3.5 text-gray-600" />
-                        Export CSV
-                    </button>
-
-                    {/* Refresh */}
-                    <button
-                        onClick={fetchAppointments}
-                        disabled={loading}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 focus:outline-none disabled:opacity-50 shadow-2xs transition-colors"
-                    >
-                        <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-blue-600' : ''}`} />
-                        Refresh
-                    </button>
-                </div>
-            </div>
-
-            {/* View Tabs */}
-            <div className="flex items-center gap-2 border-b border-gray-200">
                 <button
-                    onClick={() => setActiveTab('meetings')}
-                    className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors -mb-px ${
-                        activeTab === 'meetings'
-                            ? 'border-blue-600 text-blue-600'
-                            : 'border-transparent text-gray-500 hover:text-gray-800'
-                    }`}
+                    type="button"
+                    onClick={() => {
+                        setCreatedMeetingResult(null)
+                        setShowCreateModal(true)
+                    }}
+                    className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#0070d1] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0064b7] focus-visible:outline-2 focus-visible:outline-blue-600 focus-visible:outline-offset-2"
                 >
-                    <Calendar className="w-4 h-4" />
-                    Scheduled Meetings
-                    <span className="ml-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-100">
-                        {summary.totalBookings || appointments.length}
-                    </span>
+                    <Plus className="size-4" /> Create meeting link
                 </button>
+            </header>
 
-                <button
-                    onClick={() => setActiveTab('preview')}
-                    className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors -mb-px ${
-                        activeTab === 'preview'
-                            ? 'border-blue-600 text-blue-600'
-                            : 'border-transparent text-gray-500 hover:text-gray-800'
-                    }`}
-                >
-                    <Sparkles className="w-4 h-4 text-purple-600" />
-                    Live Client Preview
-                </button>
+            <nav aria-label="Meeting views" className="flex w-fit max-w-full flex-wrap gap-1 rounded-xl bg-slate-200/60 p-1">
+                {[
+                    ['meetings', 'Meetings'],
+                    ['preview', 'Client preview'],
+                    ['studio', 'Booking settings'],
+                ].map(([id, label]) => (
+                    <button
+                        key={id}
+                        type="button"
+                        aria-pressed={activeTab === id}
+                        onClick={() => setActiveTab(id)}
+                        className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 sm:px-4 ${activeTab === id
+                            ? 'bg-white text-[#0064b7] shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'}`}
+                    >{label}</button>
+                ))}
+            </nav>
 
-                <button
-                    onClick={() => setActiveTab('studio')}
-                    className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors -mb-px ${
-                        activeTab === 'studio'
-                            ? 'border-blue-600 text-blue-600'
-                            : 'border-transparent text-gray-500 hover:text-gray-800'
-                    }`}
-                >
-                    <Settings2 className="w-4 h-4" />
-                    Meeting Link Studio & Availability
-                </button>
-            </div>
-
-            {/* Meeting Link Quick Actions Deck */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                {/* Deck Card 1: Your Public Booking Link */}
-                <div className="p-4 sm:p-5 bg-white rounded-xl border border-gray-200 shadow-2xs flex flex-col justify-between space-y-3">
-                    <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 flex items-center gap-1.5">
-                            <Link2 className="w-3.5 h-3.5 text-blue-600" />
-                            Your Booking Link
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                            Live & Ready
-                        </span>
-                    </div>
-
-                    <div className="p-2.5 bg-gray-50 rounded-lg border border-gray-200 font-mono text-xs text-gray-700 truncate select-all">
-                        {publicBookingUrl}
-                    </div>
-
-                    <div className="flex items-center gap-2 pt-1">
-                        <button
-                            onClick={handleCopyPublicLink}
-                            className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-semibold rounded-lg border border-blue-200 transition-colors"
-                        >
-                            {copiedBookingLink ? (
-                                <>
-                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                    Copied!
-                                </>
-                            ) : (
-                                <>
-                                    <Copy className="w-3.5 h-3.5" />
-                                    Copy Link
-                                </>
-                            )}
-                        </button>
-                        <a
-                            href={publicBookingUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center p-1.5 bg-gray-50 hover:bg-gray-100 text-gray-600 rounded-lg border border-gray-200 transition-colors"
-                            title="Open booking link in new tab"
-                        >
-                            <ExternalLink className="w-4 h-4" />
-                        </a>
-                    </div>
-                </div>
-
-                {/* Deck Card 2: 1-Click Client Sharing */}
-                <div className="p-4 sm:p-5 bg-white rounded-xl border border-gray-200 shadow-2xs flex flex-col justify-between space-y-3">
-                    <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 flex items-center gap-1.5">
-                            <Share2 className="w-3.5 h-3.5 text-emerald-600" />
-                            Share With Clients
-                        </span>
-                        <span className="text-[10px] text-gray-400 font-medium">WhatsApp • Email • Web</span>
-                    </div>
-
-                    <p className="text-xs text-gray-500">
-                        Share your personalized booking invite on WhatsApp or embed directly on your landing page.
-                    </p>
-
-                    <div className="flex items-center gap-2 pt-1">
-                        <button
-                            onClick={handleShareWhatsAppGeneral}
-                            className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold rounded-lg border border-emerald-200 transition-colors"
-                        >
-                            <Send className="w-3.5 h-3.5" />
-                            WhatsApp
-                        </button>
-                        <button
-                            onClick={handleShareEmail}
-                            className="inline-flex items-center justify-center p-2 bg-gray-50 hover:bg-gray-100 text-gray-700 rounded-lg border border-gray-200 transition-colors text-xs font-medium"
-                            title="Share via Email"
-                        >
-                            <Mail className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                            onClick={() => setShowQrModal(true)}
-                            className="inline-flex items-center justify-center p-2 bg-gray-50 hover:bg-gray-100 text-gray-700 rounded-lg border border-gray-200 transition-colors text-xs font-medium"
-                            title="QR Code & Download"
-                        >
-                            <QrCode className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                            onClick={handleCopyEmbed}
-                            className="inline-flex items-center justify-center p-2 bg-gray-50 hover:bg-gray-100 text-gray-700 rounded-lg border border-gray-200 transition-colors text-xs font-medium"
-                            title="Copy Website Embed Iframe Code"
-                        >
-                            {copiedEmbed ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Code2 className="w-3.5 h-3.5" />}
-                        </button>
-                    </div>
-                </div>
-
-                {/* Deck Card 3: Video Call Setup */}
-                <div className="p-4 sm:p-5 bg-white rounded-xl border border-gray-200 shadow-2xs flex flex-col justify-between space-y-3">
-                    <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 flex items-center gap-1.5">
-                            <Video className="w-3.5 h-3.5 text-purple-600" />
-                            Video Provider
-                        </span>
-                        <span className="text-[10px] font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-100">
-                            Instant Room Active
-                        </span>
-                    </div>
-
-                    <div className="text-xs text-gray-600 space-y-1">
-                        <p className="font-semibold text-gray-900">{meetingConfig.title}</p>
-                        <p className="text-[11px] text-gray-500">
-                            Duration: <span className="font-medium text-gray-700">{meetingConfig.duration} mins</span> • Working hours: <span className="font-medium text-gray-700">{meetingConfig.workingHours?.start} - {meetingConfig.workingHours?.end}</span>
-                        </p>
-                    </div>
-
-                    <div className="pt-1">
-                        <button
-                            onClick={() => setActiveTab('studio')}
-                            className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 bg-gray-50 hover:bg-gray-100 text-gray-700 text-xs font-semibold rounded-lg border border-gray-200 transition-colors"
-                        >
-                            <Settings2 className="w-3.5 h-3.5" />
-                            Customize Availability & Slug
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            {/* TAB CONTENT 1: SCHEDULED MEETINGS LIST */}
             {activeTab === 'meetings' && (
-                <>
-                    {/* Guidance Box */}
-                    <section className="rounded-xl border border-gray-200 bg-white p-4">
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                            <div>
-                                <h2 className="text-sm font-semibold text-gray-900">How meetings work in GAP WhatsApp</h2>
-                                <ol className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600">
-                                    {[
-                                        'Share personal booking link or publish WhatsApp flow',
-                                        'Client picks date & time slot',
-                                        'Instant video room generated',
-                                        'Meeting link sent via WhatsApp / Google Calendar',
-                                    ].map((step, index) => (
-                                        <li key={step} className="inline-flex items-center gap-2">
-                                            <span>{step}</span>
-                                            {index < 3 && (
-                                                <ChevronRight size={13} className="text-gray-400" aria-hidden="true" />
-                                            )}
-                                        </li>
-                                    ))}
-                                </ol>
-                                <p className="mt-2 text-xs leading-5 text-gray-500">
-                                    You can send meeting links directly to your WhatsApp chats, or create dedicated appointment nodes in Flow Builder.
-                                </p>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                                <button
-                                    onClick={() => {
-                                        setCreatedMeetingResult(null)
-                                        setShowCreateModal(true)
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded-md bg-blue-50 border border-blue-200 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
-                                >
-                                    <Plus className="w-3.5 h-3.5" />
-                                    Book New Meeting
-                                </button>
-                                <Link
-                                    to="/flow-builder"
-                                    className="inline-flex items-center justify-center gap-1 rounded-md border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 transition-colors"
-                                >
-                                    Flow Builder <ChevronRight size={14} />
-                                </Link>
-                            </div>
+                <div className="space-y-4">
+                    <section aria-label="Public booking link" className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border border-slate-200 bg-white p-4">
+                        <div className="min-w-0">
+                            <h2 className="text-sm font-semibold text-slate-900">Booking link</h2>
+                            <a href={publicBookingUrl} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex max-w-full items-center gap-1 break-all text-sm text-blue-700 hover:underline">
+                                {publicBookingUrl} <ExternalLink className="size-3.5 shrink-0" />
+                            </a>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <button type="button" onClick={handleCopyPublicLink} className={secondaryAction}>
+                                {copiedBookingLink ? <Check className="size-4 text-emerald-700" /> : <Copy className="size-4" />}
+                                {copiedBookingLink ? 'Copied' : 'Copy link'}
+                            </button>
+                            <button type="button" onClick={handleShareWhatsAppGeneral} className={secondaryAction}><Send className="size-4" /> WhatsApp</button>
+                            <button type="button" onClick={() => setShowQrModal(true)} className={secondaryAction}><QrCode className="size-4" /> QR code</button>
+                            <button type="button" onClick={handleShareEmail} className={secondaryAction} aria-label="Share booking link by email" title="Share by email"><Mail className="size-4" /></button>
+                            <button type="button" onClick={handleCopyEmbed} className={secondaryAction} aria-label={copiedEmbed ? 'Embed code copied' : 'Copy booking embed code'} title={copiedEmbed ? 'Copied' : 'Copy embed code'}>
+                                {copiedEmbed ? <Check className="size-4 text-emerald-700" /> : <Code2 className="size-4" />}
+                            </button>
+                            <Link to="/flow-builder" className={secondaryAction}>Flow Builder <ChevronRight className="size-3.5" /></Link>
                         </div>
                     </section>
 
-                    {/* Metrics Summary Cards */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        {loading ? (
-                            <>
-                                <SkeletonMetricCard />
-                                <SkeletonMetricCard />
-                                <SkeletonMetricCard />
-                            </>
-                        ) : (
-                            <>
-                                <div className="p-4 bg-white rounded-xl border border-gray-200 shadow-2xs flex items-center justify-between">
-                                    <div>
-                                        <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                                            Total Bookings
-                                        </p>
-                                        <p className="mt-1 text-2xl font-extrabold text-gray-900">
-                                            {summary.totalBookings}
-                                        </p>
-                                    </div>
-                                    <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
-                                        <CalendarCheck2 className="w-6 h-6" />
-                                    </div>
+                    <section aria-label="Meeting summary" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+                        <dl className="flex flex-wrap gap-x-6 gap-y-2">
+                            {[
+                                ['Total bookings', summary.totalBookings],
+                                ['Today', summary.todayCount],
+                                ['Upcoming this week', summary.upcomingWeekCount],
+                            ].map(([label, count]) => (
+                                <div key={label} className="flex items-baseline gap-2">
+                                    <dt className="text-xs font-medium text-slate-600">{label}</dt>
+                                    <dd className="text-sm font-semibold tabular-nums text-slate-900">{loading ? '…' : count}</dd>
                                 </div>
-
-                                <div className="p-4 bg-white rounded-xl border border-gray-200 shadow-2xs flex items-center justify-between">
-                                    <div>
-                                        <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                                            Today's Meetings
-                                        </p>
-                                        <p className="mt-1 text-2xl font-extrabold text-gray-900">
-                                            {summary.todayCount}
-                                        </p>
-                                    </div>
-                                    <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
-                                        <Clock className="w-6 h-6" />
-                                    </div>
-                                </div>
-
-                                <div className="p-4 bg-white rounded-xl border border-gray-200 shadow-2xs flex items-center justify-between">
-                                    <div>
-                                        <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                                            Upcoming This Week
-                                        </p>
-                                        <p className="mt-1 text-2xl font-extrabold text-gray-900">
-                                            {summary.upcomingWeekCount}
-                                        </p>
-                                    </div>
-                                    <div className="p-3 bg-purple-50 text-purple-600 rounded-xl">
-                                        <Sparkles className="w-6 h-6" />
-                                    </div>
-                                </div>
-                            </>
-                        )}
-                    </div>
+                            ))}
+                        </dl>
+                        <div className="flex flex-wrap gap-2">
+                            <button type="button" onClick={handleExportCSV} className={secondaryAction}><Download className="size-4" /> Export CSV</button>
+                            <button type="button" onClick={fetchAppointments} disabled={loading} className={secondaryAction}><RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button>
+                        </div>
+                    </section>
 
                     {/* Controls Bar: Search & Filter */}
-                    <div className="p-4 bg-white rounded-xl border border-gray-200 shadow-2xs flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-4">
+                    <div className="flex flex-col items-stretch justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 xl:flex-row xl:items-center">
                         <div className="relative flex-1 max-w-md w-full">
                             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
                             <input
@@ -1127,7 +873,7 @@ export default function ScheduledMeetings() {
                     </div>
 
                     {/* Table Container */}
-                    <div className="bg-white rounded-xl border border-gray-200 shadow-2xs relative min-h-[420px] pb-16">
+                    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
                         {error ? (
                             <div className="p-12 text-center space-y-3">
                                 <AlertCircle className="w-10 h-10 text-red-500 mx-auto" />
@@ -1148,16 +894,7 @@ export default function ScheduledMeetings() {
                             </div>
                         ) : appointments.length === 0 ? (
                             <div className="p-12 text-center space-y-3">
-                                <div className="flex justify-center">
-                                    <video
-                                        src="/images/scheduled meetings.webm"
-                                        autoPlay
-                                        loop
-                                        muted
-                                        playsInline
-                                        className="h-[140px] object-contain drop-shadow-sm"
-                                    />
-                                </div>
+                                <Calendar className="mx-auto size-7 text-slate-400" aria-hidden="true" />
                                 <h3 className="text-base font-bold text-gray-900">
                                     {debouncedSearch || dateFilter || serviceFilter !== 'all' || statusFilter !== 'all'
                                         ? 'No matching meetings found'
@@ -1693,7 +1430,7 @@ export default function ScheduledMeetings() {
 
                         {/* Pagination Footer */}
                         {!loading && appointments.length > 0 && (
-                            <div className="px-6 py-3.5 bg-gray-50 border-t border-gray-200 flex items-center justify-between text-xs text-gray-600 absolute bottom-0 left-0 right-0">
+                            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
                                 <div>
                                     Showing <span className="font-semibold text-gray-900">{appointments.length}</span> of{' '}
                                     <span className="font-semibold text-gray-900">{pagination.total}</span> bookings
@@ -1721,15 +1458,15 @@ export default function ScheduledMeetings() {
                             </div>
                         )}
                     </div>
-                </>
+                </div>
             )}
 
             {/* TAB CONTENT: LIVE CLIENT PREVIEW */}
             {activeTab === 'preview' && (
                 <div className="space-y-4 w-full">
-                    <div className="p-4 bg-purple-50/80 border border-purple-200 rounded-xl flex items-center justify-between text-xs text-purple-900">
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
                         <div className="flex items-center gap-2">
-                            <Sparkles className="w-4 h-4 text-purple-600" />
+                            <Sparkles className="w-4 h-4 text-blue-700" />
                             <span>
                                 This is the interactive booking widget your clients see at{' '}
                                 <strong className="font-mono">{publicBookingUrl}</strong>
@@ -1739,7 +1476,7 @@ export default function ScheduledMeetings() {
                             href={publicBookingUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-semibold text-purple-700 hover:underline shrink-0"
+                            className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline shrink-0"
                         >
                             Open in new tab <ExternalLink className="w-3.5 h-3.5" />
                         </a>
@@ -1760,7 +1497,7 @@ export default function ScheduledMeetings() {
                 <div className="space-y-6">
                     <form onSubmit={handleSaveConfig} className="bg-white rounded-xl border border-gray-200 p-6 shadow-2xs space-y-6">
                         <div>
-                            <h2 className="text-base font-bold text-gray-900">Meeting Link & Availability Preferences</h2>
+                            <h2 className="text-base font-bold text-gray-900">Booking settings</h2>
                             <p className="text-xs text-gray-500 mt-1">
                                 Configure your public booking URL, session length, and available schedule for clients.
                             </p>
@@ -2382,18 +2119,6 @@ export default function ScheduledMeetings() {
                     </div>
                 </div>
             )}
-        </div>
-    )
-}
-
-function SkeletonMetricCard() {
-    return (
-        <div className="p-4 bg-white rounded-xl border border-gray-200 shadow-2xs flex items-center justify-between animate-pulse">
-            <div className="space-y-2">
-                <div className="h-3 w-24 bg-gray-200 rounded"></div>
-                <div className="h-7 w-12 bg-gray-300 rounded"></div>
-            </div>
-            <div className="w-12 h-12 bg-gray-100 rounded-xl"></div>
         </div>
     )
 }

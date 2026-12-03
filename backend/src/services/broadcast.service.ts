@@ -120,27 +120,40 @@ export function normalizeTemplateHeaderMedia(mapping: any, fallbackType?: string
 }
 
 export async function countBroadcastAudience(organizationId: string, audienceTag?: string | null, csvData?: any[] | null, audienceType?: string) {
+    const phones = new Set<string>();
+    const addPhones = (rows: any[]) => {
+        for (const row of rows) {
+            const phone = derivePhoneForStorage(row?.phone || row?.wa_id);
+            if (phone) phones.add(phone);
+        }
+    };
+
     if (Array.isArray(csvData)) {
-        return csvData.filter(row => row?.phone || row?.wa_id).length;
+        addPhones(csvData);
+        return phones.size;
     }
 
-    let query = supabase
-        .from('w_contacts')
-        .select('id', { count: 'exact', head: true })
-        .eq('organization_id', organizationId)
-        .eq('contact_type', 'individual');
+    const pageSize = 1_000;
+    for (let offset = 0; ; offset += pageSize) {
+        let query = supabase
+            .from('w_contacts')
+            .select('phone, wa_id')
+            .eq('organization_id', organizationId)
+            .eq('contact_type', 'individual')
+            .order('id')
+            .range(offset, offset + pageSize - 1);
 
-    if (audienceType === 'saved') {
-        query = query.not('saved_at', 'is', null);
-    } else if (audienceType === 'tag' && audienceTag) {
-        query = query.contains('tags', [audienceTag]);
-    } else if (audienceTag) {
-        query = query.contains('tags', [audienceTag]);
+        if (audienceType === 'saved') {
+            query = query.not('saved_at', 'is', null);
+        } else if (audienceTag) {
+            query = query.contains('tags', [audienceTag]);
+        }
+
+        const { data, error } = await query;
+        if (error) throw error;
+        addPhones(data);
+        if (data.length < pageSize) return phones.size;
     }
-
-    const { count, error } = await query;
-    if (error) throw error;
-    return Number(count || 0);
 }
 
 export async function getBroadcastCampaignsThisMonth(organizationId: string) {
@@ -326,6 +339,13 @@ export async function processCampaign(campaign: any) {
             uniqueContacts.push(contact);
         }
         contactsToProcess = uniqueContacts;
+        const audienceLimit = campaign.variable_mapping?._meta_audience_limit;
+        if (typeof audienceLimit === 'number' && contactsToProcess.length > audienceLimit) {
+            const message = `Campaign exceeds its Meta audience limit of ${audienceLimit} recipients`;
+            await supabase.from('w_campaigns').update({ status: 'failed', queue_error: message })
+                .eq('id', campaign.id).not('status', 'in', '(cancelled,cancelling)');
+            return;
+        }
 
         if (contactsToProcess.length === 0) {
             await supabase.from('w_campaigns').update({ status: 'completed', total_contacts: 0 }).eq('id', campaign.id);

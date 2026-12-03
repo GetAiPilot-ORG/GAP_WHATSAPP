@@ -1,3 +1,4 @@
+import InfoHelp from "../components/InfoHelp";
 import { createElement, useState, useEffect, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Save, Upload, FileText, Trash2, Bot, Database, Globe, Users, ShoppingBag, Key, Webhook, Copy, Check, User, Mail, UserPlus, X, Trash, Image, RefreshCw, AlertCircle, Loader2, Building2, PhoneCall, Link as LinkIcon, Clock, Send, Bell, Volume2, VolumeX, Play, BellRing, CalendarClock, Headphones, Info, MonitorCheck, ShieldCheck, SlidersHorizontal, Sparkles, ArrowRight, Shield, Activity, Calendar, ChevronDown, BarChart2, TrendingUp, Send as SendIcon, CheckCircle2, XCircle, Eye, Megaphone, ExternalLink } from 'lucide-react'
@@ -626,7 +627,7 @@ export default function Settings() {
             {/* Sidebar */}
             <div className="w-full flex-shrink-0 lg:w-60">
                 <div className="mb-4 flex items-center justify-between gap-3 lg:mb-6">
-                    <h1 className="text-2xl font-bold text-gray-900">Settings</h1>
+                    <div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-bold text-gray-900">Settings</h1><InfoHelp tutorial="settings" /></div>
                     <TourButton compact />
                 </div>
                 <nav className="flex gap-1.5 overflow-x-auto p-1 bg-gray-100/60 rounded-xl lg:bg-transparent lg:p-0 lg:block lg:space-y-1 lg:overflow-visible scrollbar-none">

@@ -82,19 +82,20 @@ export function renderRecipientPayload(campaign: any, contact: any, recipient: s
 }
 
 async function loadAudience(campaign: any) {
-    if (Array.isArray(campaign.csv_data)) return campaign.csv_data.slice(0, MAX_CAMPAIGN_RECIPIENTS + 1);
+    if (Array.isArray(campaign.csv_data)) return campaign.csv_data;
 
     const contacts: any[] = [];
-    for (let from = 0; from <= MAX_CAMPAIGN_RECIPIENTS; from += 1_000) {
+    for (let from = 0; ; from += 1_000) {
         let query = supabase
             .from('w_contacts')
             .select('id, name, custom_name, email, phone, wa_id, tags, custom_fields')
             .eq('organization_id', campaign.organization_id)
             .eq('contact_type', 'individual')
+            .order('id')
             .range(from, from + 999);
         const audienceType = campaign.audience_type || campaign.variable_mapping?._audience_type || 'all';
         if (audienceType === 'saved') query = query.not('saved_at', 'is', null);
-        if (audienceType === 'tag' && campaign.audience_tag) query = query.contains('tags', [campaign.audience_tag]);
+        else if (campaign.audience_tag) query = query.contains('tags', [campaign.audience_tag]);
         const { data, error } = await query;
         if (error) throw error;
         contacts.push(...(data || []));
@@ -116,7 +117,6 @@ export async function prepareCampaignForQueue(campaignId: string) {
     if (!preparing) return;
 
     const audience = await loadAudience(campaign);
-    if (audience.length > MAX_CAMPAIGN_RECIPIENTS) throw new Error(`Campaign exceeds ${MAX_CAMPAIGN_RECIPIENTS} recipients`);
 
     const category = normalizeWhatsappBillingCategory(
         campaign.billing_category || campaign.variable_mapping?._template_category,
@@ -126,11 +126,16 @@ export async function prepareCampaignForQueue(campaignId: string) {
     const reservedPerRecipient = category === 'service' ? 0 : Number(rate.rate_paise || 0);
     const seen = new Set<string>();
     const rows: any[] = [];
+    const audienceLimit = campaign.variable_mapping?._meta_audience_limit;
 
     for (const contact of audience) {
         const recipient = derivePhoneForStorage(contact.phone || contact.wa_id);
         if (!recipient || seen.has(recipient)) continue;
         seen.add(recipient);
+        if (typeof audienceLimit === 'number' && seen.size > audienceLimit) {
+            throw new Error(`Campaign exceeds its Meta audience limit of ${audienceLimit} recipients`);
+        }
+        if (seen.size > MAX_CAMPAIGN_RECIPIENTS) throw new Error(`Campaign exceeds ${MAX_CAMPAIGN_RECIPIENTS} recipients`);
         const rendered = renderRecipientPayload(campaign, contact, recipient);
         rows.push({
             campaign_id: campaign.id,

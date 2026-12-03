@@ -1,10 +1,11 @@
 import { Response } from 'express';
 import { supabase } from '../config/supabase.js';
 import { decryptToken } from '../utils/crypto.js';
-import { inspectMetaTokenPermissions } from '../services/meta.service.js';
+import { fetchMetaMessagingLimits, inspectMetaTokenPermissions, parseMetaMessagingLimit } from '../services/meta.service.js';
 import { 
     uploadMediaToStorage, 
-    buildBroadcastBillingEstimate, 
+    buildBroadcastBillingEstimate,
+    countBroadcastAudience,
     normalizeTemplateHeaderMedia,
     processCampaign
 } from '../services/broadcast.service.js';
@@ -196,6 +197,18 @@ export async function sendBroadcast(req: any, res: Response) {
             idempotency_key: req.body.idempotency_key || req.get('Idempotency-Key') || null,
         };
 
+        // Do not accept a client-supplied limit. Meta supplies the shared portfolio tier.
+        delete variableMapping._meta_audience_limit;
+        const metaLimits = await fetchMetaMessagingLimits(account.phone_number_id, token).catch(error => {
+            console.warn('[broadcast] Could not verify Meta audience limit:', error.message);
+            return null;
+        });
+        const audienceLimit = parseMetaMessagingLimit(metaLimits?.whatsapp_business_manager_messaging_limit);
+        if (audienceLimit === null) {
+            return res.status(503).json({ error: 'Could not verify the Meta messaging limit. Try again before launching or scheduling.' });
+        }
+        if (Number.isFinite(audienceLimit)) variableMapping._meta_audience_limit = audienceLimit;
+
         if (scheduled_at) {
             const schDate = new Date(scheduled_at);
             if (!isNaN(schDate.getTime())) {
@@ -203,14 +216,24 @@ export async function sendBroadcast(req: any, res: Response) {
             }
         }
 
-        if (isBroadcastQueueEnabled()) {
-            const estimate = await buildBroadcastBillingEstimate({
-                organization_id: orgId,
-                audience_tag: audience_tag || null,
-                audience_type: payload.audience_type,
-                csv_data: payload.csv_data,
-                template_category: variableMapping._template_category,
+        const estimate = isBroadcastQueueEnabled() ? await buildBroadcastBillingEstimate({
+            organization_id: orgId,
+            audience_tag: payload.audience_tag,
+            audience_type: payload.audience_type,
+            csv_data: payload.csv_data,
+            template_category: variableMapping._template_category,
+        }) : null;
+        const audienceCount = estimate?.audience_count ?? await countBroadcastAudience(
+            orgId, payload.audience_tag, payload.csv_data, payload.audience_type,
+        );
+        if (audienceCount > audienceLimit) {
+            return res.status(400).json({
+                error: `This broadcast has ${audienceCount.toLocaleString()} unique recipients. Select up to ${audienceLimit.toLocaleString()} for this Meta tier.`,
+                code: 'META_BROADCAST_AUDIENCE_LIMIT',
             });
+        }
+
+        if (estimate) {
             if (!estimate.plan.allowed) return res.status(403).json({ error: 'Monthly broadcast limit reached' });
             if (!estimate.enough_wallet) return res.status(402).json({ error: 'Insufficient wallet balance' });
             if (estimate.audience_count > Number(process.env.BROADCAST_MAX_RECIPIENTS || 10_000)) {
@@ -358,13 +381,73 @@ export async function getCampaignRecipients(req: any, res: Response) {
         const page = Math.max(1, Number(req.query.page || 1));
         const pageSize = Math.min(100, Math.max(1, Number(req.query.page_size || 25)));
         const from = (page - 1) * pageSize;
-        const { data: campaign } = await supabase.from('w_campaigns')
-            .select('id').eq('id', req.params.id).eq('organization_id', req.organization_id).maybeSingle();
+        const { data: campaign, error: campaignError } = await supabase.from('w_campaigns')
+            .select('id, schema_version').eq('id', req.params.id).eq('organization_id', req.organization_id).maybeSingle();
+        if (campaignError) throw campaignError;
         if (!campaign) return res.status(404).json({ error: 'Campaign not found' });
 
+        const deliveryFilter = String(req.query.delivery_filter || 'all');
+        if (!['all', 'failed', 'unconfirmed'].includes(deliveryFilter)) {
+            return res.status(400).json({ error: 'Invalid delivery filter' });
+        }
+
+        if (Number(campaign.schema_version || 1) < 2) {
+            const { data: legacy, error: legacyError } = await supabase.from('w_campaigns')
+                .select('results').eq('id', campaign.id).eq('organization_id', req.organization_id).single();
+            if (legacyError) throw legacyError;
+            const results: Array<{ wa_message_id?: string; status?: string; delivery_status?: string; name?: string; phone?: string; error?: string } | null> = Array.isArray(legacy.results) ? legacy.results : [];
+            const ledgerByMessage = new Map<string, any>();
+            const ledgerPageSize = 500;
+            for (let offset = 0; ; offset += ledgerPageSize) {
+                const { data: ledger, error: ledgerError } = await supabase.from('whatsapp_message_usage_logs')
+                    .select('wa_message_id, delivery_status, billing_status, charged_amount_paise')
+                    .eq('organization_id', req.organization_id)
+                    .eq('campaign_id', campaign.id)
+                    .order('id')
+                    .range(offset, offset + ledgerPageSize - 1);
+                if (ledgerError) throw ledgerError;
+                for (const entry of ledger) {
+                    if (entry.wa_message_id) ledgerByMessage.set(entry.wa_message_id, entry);
+                }
+                if (ledger.length < ledgerPageSize) break;
+            }
+
+            const rows = results.map((row, index) => {
+                const entry = ledgerByMessage.get(row?.wa_message_id || "");
+                const statuses = [row?.status, row?.delivery_status, entry?.delivery_status];
+                const status = ['read', 'delivered', 'failed', 'sent', 'accepted'].find(value => statuses.includes(value)) || row?.status;
+                const recordedStatus = entry?.delivery_status;
+                const deliveryStatus = ['failed', 'delivered', 'read'].includes(recordedStatus) ? recordedStatus : status;
+                return {
+                    id: row?.wa_message_id || `legacy-${index}`,
+                    contact_name: row?.name,
+                    normalized_phone: row?.phone,
+                    status: deliveryStatus,
+                    error_message: row?.error,
+                    billing_status: entry?.billing_status ?? null,
+                    settled_paise: entry?.charged_amount_paise ?? null,
+                    refunded_paise: entry?.billing_status === 'refunded' ? entry.charged_amount_paise : 0,
+                };
+            });
+            const summary = { delivered: 0, failed: 0, unconfirmed: 0, charged_paise: 0, refunded_paise: 0 };
+            for (const row of rows) {
+                if (row.status === 'delivered' || row.status === 'read') summary.delivered++;
+                else if (row.status === 'failed') summary.failed++;
+                else summary.unconfirmed++;
+                if (row.billing_status === 'charged') summary.charged_paise += Number(row.settled_paise || 0);
+                summary.refunded_paise += Number(row.refunded_paise || 0);
+            }
+            const filtered = rows.filter(row => deliveryFilter === 'all' || (
+                deliveryFilter === 'failed' ? row.status === 'failed' : !['failed', 'delivered', 'read'].includes(row.status)
+            ));
+            return res.json({ summary, recipients: filtered.slice(from, from + pageSize), pagination: { page, page_size: pageSize, total: filtered.length } });
+        }
+
         let query = supabase.from('w_campaign_recipients')
-            .select('id, normalized_phone, contact_name, status, attempt_count, wa_message_id, error_class, error_code, error_message, billing_status, accepted_at, delivered_at, read_at, failed_at, created_at', { count: 'exact' })
+            .select('id, normalized_phone, contact_name, status, attempt_count, wa_message_id, error_class, error_code, error_message, billing_status, reserved_paise, settled_paise, refunded_paise, accepted_at, delivered_at, read_at, failed_at, created_at', { count: 'exact' })
             .eq('campaign_id', campaign.id);
+        if (deliveryFilter === 'failed') query = query.eq('status', 'failed');
+        if (deliveryFilter === 'unconfirmed') query = query.in('status', ['accepted', 'sent']);
         if (req.query.status) query = query.eq('status', String(req.query.status));
         if (req.query.search) {
             const search = String(req.query.search).replace(/[%_,()]/g, '');
@@ -372,7 +455,26 @@ export async function getCampaignRecipients(req: any, res: Response) {
         }
         const { data, error, count } = await query.order('created_at').range(from, from + pageSize - 1);
         if (error) throw error;
-        res.json({ recipients: data || [], pagination: { page, page_size: pageSize, total: count || 0 } });
+        const summary = { delivered: 0, failed: 0, unconfirmed: 0, charged_paise: 0, refunded_paise: 0 };
+        const summaryPageSize = 1000;
+        for (let offset = 0; ; offset += summaryPageSize) {
+            const { data: rows, error: summaryError } = await supabase.from('w_campaign_recipients')
+                .select('status, delivered_at, read_at, settled_paise, refunded_paise')
+                .eq('campaign_id', campaign.id)
+                .order('id')
+                .range(offset, offset + summaryPageSize - 1);
+            if (summaryError) throw summaryError;
+            for (const row of rows) {
+                if (row.status === 'failed') summary.failed++;
+                else if (row.delivered_at || row.read_at || ['delivered', 'read'].includes(row.status)) summary.delivered++;
+                else if (['accepted', 'sent'].includes(row.status)) summary.unconfirmed++;
+                const refunded = Number(row.refunded_paise || 0);
+                summary.charged_paise += Math.max(0, Number(row.settled_paise || 0) - refunded);
+                summary.refunded_paise += refunded;
+            }
+            if (rows.length < summaryPageSize) break;
+        }
+        res.json({ summary, recipients: data || [], pagination: { page, page_size: pageSize, total: count || 0 } });
     } catch (error: any) {
         res.status(500).json({ error: error.message });
     }
