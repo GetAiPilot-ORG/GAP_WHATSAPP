@@ -1,4 +1,4 @@
-import { agentButtonsEnabled } from "../services/agentButtons.js";
+import { agentButtonsEnabled, extractInteractiveReply, extractPlainTextFromStructuredReply } from "../services/agentButtons.js";
 import { Response } from 'express';
 import crypto from "crypto";
 import * as fs from "fs";
@@ -11,7 +11,7 @@ import { sendTextMessage, applyReactionUpdate, downloadMetaMedia, sendInteractiv
 import { processFlowEngine } from '../services/flows.service.js';
 import { upsertContact } from '../services/contacts.service.js';
 import { getBotAgentReply } from '../services/ai.service.js';
-import { setBotDebounce, clearBotDebounce, getBotLock, setBotLock } from '../services/botDebounce.service.js';
+import { setBotDebounce, clearBotDebounce, getBotLock, setBotLock, bumpBotTurn, isCurrentBotTurn } from '../services/botDebounce.service.js';
 import { normalizeMetaTemplateStatus, upsertLocalTemplateSubmission } from './whatsapp.controller.js';
 import { encryptToken } from '../utils/crypto.js';
 import { isGroupOrChannelWaId, isNonIndividualThreadContact } from '../utils/format.js';
@@ -107,16 +107,26 @@ export function queueBotAgentReply(params: {
 
   const debounceKey = conv.id;
   clearBotDebounce(debounceKey);
+  const myTurn = bumpBotTurn(debounceKey);
 
   setBotDebounce(
     debounceKey,
     setTimeout(async () => {
       clearBotDebounce(debounceKey);
+      if (!isCurrentBotTurn(debounceKey, myTurn)) return;
 
       // Ensure sequential processing per conversation
       const previousPromise = getBotLock(conv.id);
       const currentPromise = previousPromise.then(async () => {
         try {
+          if (!isCurrentBotTurn(debounceKey, myTurn)) {
+            webhookLog("bot_agent.process.superseded_before_llm", {
+              requestId,
+              conversation_id: conv.id,
+              turn: myTurn,
+            });
+            return;
+          }
           if (phone_number_id && wa_message_id) {
             sendTypingIndicator({ phone_number_id, message_id: wa_message_id, to: from }).catch(() => {});
           }
@@ -125,6 +135,16 @@ export function queueBotAgentReply(params: {
             conversation_id: conv.id,
             text, // Use the latest message in the debounce window.
           });
+
+          if (!isCurrentBotTurn(debounceKey, myTurn)) {
+            webhookLog("bot_agent.reply.superseded_after_llm", {
+              requestId,
+              conversation_id: conv.id,
+              turn: myTurn,
+              agentId: botResult?.agent?.id || null,
+            });
+            return;
+          }
 
           webhookLog("bot_agent.process.done", {
             requestId,
@@ -223,25 +243,47 @@ export function queueBotAgentReply(params: {
             } else {
               let isJsonButtons = false;
               let parsedInteractive: any = null;
+              let separatePreambleToSend = "";
+              let extractedFullText = "";
               botDebugLog(`Raw reply from agent: ${botResult.reply}`);
               try {
-                const trimmedReply = botResult.reply.trim();
-                const firstBrace = trimmedReply.indexOf("{");
-                const lastBrace = trimmedReply.lastIndexOf("}");
-                botDebugLog(`Brace indices: ${firstBrace}, ${lastBrace}`);
-                if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-                  const jsonCandidate = trimmedReply.substring(firstBrace, lastBrace + 1);
-                  botDebugLog(`JSON Candidate: ${jsonCandidate}`);
-                  const parsed = JSON.parse(jsonCandidate);
-                  if (
-                    parsed &&
-                    typeof parsed === "object" &&
-                    typeof parsed.text === "string" &&
-                    Array.isArray(parsed.buttons)
-                  ) {
-                    parsedInteractive = parsed;
-                    isJsonButtons = true;
-                    botDebugLog(`Successfully parsed JSON buttons payload`);
+                const extracted = extractInteractiveReply(botResult.reply);
+                if (extracted) {
+                  extractedFullText = extracted.fullText;
+                  // Preserve any prose written before/after the JSON block:
+                  // - If the combined text fits within Meta's 1024-char button body limit, include it directly in the button body.
+                  // - If the combined text exceeds 1024 chars and there is a preamble, send the preamble first as plain text so nothing is lost.
+                  if (extracted.fullText.length <= 1024) {
+                    parsedInteractive = {
+                      text: extracted.fullText,
+                      buttons: extracted.buttons,
+                      footer: extracted.footer,
+                    };
+                  } else if (extracted.preambleText && extracted.jsonText.length <= 1024) {
+                    separatePreambleToSend = extracted.preambleText;
+                    const suffixBody = extracted.postambleText &&
+                      `${extracted.jsonText}\n\n${extracted.postambleText}`.length <= 1024
+                      ? `${extracted.jsonText}\n\n${extracted.postambleText}`
+                      : extracted.jsonText;
+                    parsedInteractive = {
+                      text: suffixBody,
+                      buttons: extracted.buttons,
+                      footer: extracted.footer,
+                    };
+                  } else {
+                    parsedInteractive = {
+                      text: extracted.fullText,
+                      buttons: extracted.buttons,
+                      footer: extracted.footer,
+                    };
+                  }
+                  isJsonButtons = true;
+                  botDebugLog(`Successfully parsed JSON buttons payload (fullTextLen=${extracted.fullText.length}, separatePreamble=${Boolean(separatePreambleToSend)})`);
+                } else {
+                  const fallbackStructuredText = extractPlainTextFromStructuredReply(cleanReply);
+                  if (fallbackStructuredText) {
+                    extractedFullText = fallbackStructuredText;
+                    botDebugLog(`Structured JSON buttons failed validation; extracted clean plain text fallback (len=${fallbackStructuredText.length})`);
                   }
                 }
               } catch (err: any) {
@@ -338,9 +380,47 @@ export function queueBotAgentReply(params: {
 
               if (isJsonButtons && isValid && validatedButtons.length > 0) {
                 botDebugLog(`Sending dynamic AI-generated buttons for bot "${botResult.agent?.name}"`);
+                if (separatePreambleToSend) {
+                  const preambleSendRes = await sendTextMessage(from, separatePreambleToSend, phone_number_id);
+                  const preambleWaId = preambleSendRes?.messages?.[0]?.id || null;
+                  const storedPreamble = await storeMessage({
+                    organization_id,
+                    contact_id: contact.id,
+                    conversation_id: conv.id,
+                    wa_message_id: preambleWaId,
+                    direction: "outbound",
+                    type: "text",
+                    content: {
+                      text: separatePreambleToSend,
+                      bot_agent_id: botResult.agent?.id,
+                      bot_agent_name: botResult.agent?.name,
+                    },
+                    status: "sent",
+                    is_bot_reply: true,
+                    bot_agent_id: botResult.agent?.id || null,
+                    sender_type: "ai_agent",
+                    automation_source: "ai_agent",
+                  } as any);
+                  io.to(`org:${organization_id}`).emit("new_message", {
+                    organization_id,
+                    from: metadata?.display_phone_number || phone_number_id,
+                    phone: from,
+                    text: separatePreambleToSend,
+                    sender: "agent",
+                    conversation_id: conv.id,
+                    contact_id: contact.id,
+                    message_id: storedPreamble?.id || null,
+                    wa_message_id: preambleWaId,
+                    created_at: storedPreamble?.created_at || new Date().toISOString(),
+                    connectedAccount: metadata?.display_phone_number,
+                    type: "text",
+                    is_bot_reply: true,
+                  });
+                }
+
                 const buttonBody = parsedInteractive.text;
                 const footer = parsedInteractive.footer || "";
-                previewText = buttonBody;
+                previewText = separatePreambleToSend || buttonBody;
 
                 let sendResult: any = null;
                 let isDynamicInteractiveSent = false;
@@ -422,7 +502,9 @@ export function queueBotAgentReply(params: {
               } else {
                 botDebugLog(`Replying with plain text for bot "${botResult.agent?.name}"`);
                 let plainTextReply = cleanReply;
-                if (isJsonButtons && parsedInteractive && parsedInteractive.text) {
+                if (extractedFullText) {
+                  plainTextReply = extractedFullText;
+                } else if (isJsonButtons && parsedInteractive && parsedInteractive.text) {
                   plainTextReply = parsedInteractive.text;
                 }
                 previewText = plainTextReply;

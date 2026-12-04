@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseInteractiveReply } from '../agentButtons.js';
+import { parseInteractiveReply, extractInteractiveReply, extractPlainTextFromStructuredReply } from '../agentButtons.js';
 
 test('booking choices preserve actionable IDs and enforce WhatsApp limits', () => {
   const result = parseInteractiveReply(JSON.stringify({ text: 'Confirm these details?', buttons: [
@@ -74,4 +74,96 @@ test('buttons OFF restores email and contact actions and preserves fallback clas
   const fallback = presentAgentReply('[FALLBACK] ' + JSON.stringify({ text: 'Contact team', buttons: [{ id: 'human', text: 'Talk to Agent' }] }), false);
   assert.ok(fallback.startsWith('[FALLBACK]'));
   assert.equal(parseInteractiveReply(fallback), null);
+});
+
+test('prose before JSON button block is preserved instead of stripped down to generic prompt', () => {
+  const raw = [
+    'Real estate leads jo Meta Ads se aati hain, unko hum WhatsApp par auto-capture karke instant reply aur CRM sync kar sakte hain.',
+    '',
+    '```json',
+    JSON.stringify({
+      text: 'Choose an option:',
+      buttons: [
+        { id: 'Demo', text: 'Book a Demo' },
+        { id: 'Pricing', text: 'Check Pricing' },
+      ],
+      footer: 'Select your choice.',
+    }),
+    '```',
+  ].join('\n');
+
+  const parsed = parseInteractiveReply(raw);
+  assert.ok(parsed);
+  assert.match(parsed.text, /Real estate leads jo Meta Ads se aati hain/);
+  assert.match(parsed.text, /Choose an option:/);
+  assert.ok(!parsed.text.includes('```'));
+  assert.equal(parsed.buttons.length, 2);
+
+  const plainOff = presentAgentReply(raw, false);
+  assert.match(plainOff, /Real estate leads jo Meta Ads se aati hain/);
+  assert.match(plainOff, /Book a Demo/);
+});
+
+test('stray curly braces in leading prose do not break interactive JSON extraction', () => {
+  const raw = 'Use {name} personalization for leads.\n\n' + JSON.stringify({
+    text: 'Aap kya karna chahenge?',
+    buttons: [{ id: 'Demo', text: 'Book Demo' }],
+  });
+  const extracted = extractInteractiveReply(raw);
+  assert.ok(extracted);
+  assert.match(extracted.text, /Use \{name\} personalization/);
+  assert.match(extracted.text, /Aap kya karna chahenge\?/);
+  assert.equal(extracted.buttons[0].id, 'Demo');
+});
+
+test('long prose exceeding 1024 chars is preserved via fullText and preambleText for split delivery', () => {
+  const longExplanation = 'A'.repeat(1100);
+  const raw = `${longExplanation}\n\n${JSON.stringify({
+    text: 'Choose an option:',
+    buttons: [{ id: 'Demo', text: 'Book a Demo' }],
+  })}`;
+
+  const extracted = extractInteractiveReply(raw);
+  assert.ok(extracted);
+  assert.equal(extracted.preambleText, longExplanation);
+  assert.equal(extracted.jsonText, 'Choose an option:');
+  assert.equal(extracted.text, 'Choose an option:');
+  assert.ok(extracted.fullText.startsWith(longExplanation));
+  assert.ok(extracted.fullText.length > 1100);
+});
+
+test('trailing curly braces after JSON block do not break interactive extraction', () => {
+  const raw = JSON.stringify({
+    text: 'Choose a plan:',
+    buttons: [{ id: 'starter', text: 'WA Starter' }],
+  }) + '\n\nNote: {prices exclude GST}';
+
+  const extracted = extractInteractiveReply(raw);
+  assert.ok(extracted);
+  assert.match(extracted.text, /Choose a plan:/);
+  assert.match(extracted.text, /Note: \{prices exclude GST\}/);
+  assert.equal(extracted.buttons[0].id, 'starter');
+});
+
+test('invalid buttons never leak raw JSON when falling back to plain text', () => {
+  const mixedTypes = 'WA Starter costs ₹999/month.\n\n' + JSON.stringify({
+    text: 'Pick next step:',
+    buttons: [
+      { id: 'pay', text: 'Pay Now', type: 'url', url: 'https://example.com/pay' },
+      { id: 'more', text: 'More Info', type: 'reply' },
+    ],
+  });
+  assert.equal(parseInteractiveReply(mixedTypes), null);
+  const plain = extractPlainTextFromStructuredReply(mixedTypes);
+  assert.ok(plain);
+  assert.match(plain, /WA Starter costs ₹999\/month/);
+  assert.match(plain, /Pick next step:/);
+  assert.ok(!plain.includes('"buttons"'));
+
+  const duplicateIds = JSON.stringify({
+    text: 'Select option',
+    buttons: [{ id: 'same', text: 'Yes' }, { id: 'same', text: 'No' }],
+  });
+  assert.equal(parseInteractiveReply(duplicateIds), null);
+  assert.equal(extractPlainTextFromStructuredReply(duplicateIds), 'Select option');
 });
