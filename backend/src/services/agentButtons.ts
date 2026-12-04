@@ -1,13 +1,106 @@
-// Shared decoding for live agent delivery and the agent test chat.
-export function parseInteractiveReply(text: string) {
+export interface ParsedInteractiveButton {
+  id: string;
+  text: string;
+  type: 'reply' | 'url' | 'form' | 'phone';
+  url?: string;
+  phone?: string;
+}
+
+export interface ExtractedInteractiveReply {
+  text: string;
+  fullText: string;
+  preambleText: string;
+  jsonText: string;
+  postambleText: string;
+  buttons: ParsedInteractiveButton[];
+  footer: string;
+}
+
+function cleanSurroundingProse(segment: string): string {
+  return segment
+    .replace(/```(?:json)?\s*$/i, '')
+    .replace(/^\s*```/i, '')
+    .trim();
+}
+
+function mergeProseWithJsonText(preamble: string, jsonText: string, postamble: string): string {
+  const parts: string[] = [];
+  const cleanJson = jsonText.trim();
+  if (preamble) parts.push(preamble);
+  if (cleanJson && (!preamble || !preamble.toLowerCase().includes(cleanJson.toLowerCase()))) {
+    parts.push(cleanJson);
+  }
+  if (postamble && !parts.some((p) => p.toLowerCase().includes(postamble.toLowerCase()))) {
+    parts.push(postamble);
+  }
+  return parts.join('\n\n').trim();
+}
+
+function findInteractiveJsonSpan(raw: string): { start: number; end: number; parsed: any } | null {
+  const closeIndices: number[] = [];
+  for (let i = raw.length - 1; i >= 0 && closeIndices.length < 16; i--) {
+    if (raw[i] === '}') closeIndices.push(i);
+  }
+  if (!closeIndices.length) return null;
+
+  for (const lastBrace of closeIndices) {
+    let searchFrom = 0;
+    let attempts = 0;
+    while (searchFrom < lastBrace && attempts < 16) {
+      const start = raw.indexOf('{', searchFrom);
+      if (start < 0 || start >= lastBrace) break;
+      attempts += 1;
+      try {
+        const parsed = JSON.parse(raw.slice(start, lastBrace + 1));
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          !Array.isArray(parsed) &&
+          typeof parsed.text === 'string' &&
+          parsed.text.trim() &&
+          Array.isArray(parsed.buttons)
+        ) {
+          return { start, end: lastBrace + 1, parsed };
+        }
+      } catch {
+        // Keep scanning in case prose around the JSON block contains stray '{' or '}'.
+      }
+      searchFrom = start + 1;
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts clean human-readable text from an AI reply that contains a structured JSON
+ * button object, even if the buttons array itself is invalid (e.g. empty, duplicate IDs,
+ * or mixed button types). Prevents raw JSON from ever leaking to WhatsApp users.
+ */
+export function extractPlainTextFromStructuredReply(text: string): string | null {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  const span = findInteractiveJsonSpan(text);
+  if (!span) return null;
+  const preambleText = cleanSurroundingProse(text.slice(0, span.start));
+  const postambleText = cleanSurroundingProse(text.slice(span.end));
+  const jsonText = String(span.parsed.text || '').trim();
+  const merged = mergeProseWithJsonText(preambleText, jsonText, postambleText);
+  return merged || null;
+}
+
+/**
+ * Extracts a structured interactive button payload from an AI reply while preserving
+ * any conversational prose emitted before/after the JSON block (preventing answers
+ * from being stripped down to generic prompts like "Choose an option:").
+ */
+export function extractInteractiveReply(text: string): ExtractedInteractiveReply | null {
+  if (typeof text !== 'string' || !text.trim()) return null;
   try {
-    const first = text.indexOf('{');
-    const last = text.lastIndexOf('}');
-    if (first < 0 || last <= first) return null;
-    const value = JSON.parse(text.slice(first, last + 1));
-    if (typeof value?.text !== 'string' || !value.text.trim() || !Array.isArray(value.buttons)) return null;
+    const span = findInteractiveJsonSpan(text);
+    if (!span) return null;
+
+    const value = span.parsed;
     const ids = new Set<string>();
-    const buttons = value.buttons.slice(0, 3).map((button: any) => {
+    const buttons: ParsedInteractiveButton[] = value.buttons.slice(0, 3).map((button: any) => {
       if (typeof button?.text !== 'string') throw new Error('Invalid label');
       const label = button.text.trim().slice(0, 20);
       const id = String(button.id || label).trim().slice(0, 256);
@@ -17,13 +110,45 @@ export function parseInteractiveReply(text: string) {
       if (!['reply', 'url', 'form', 'phone'].includes(type)) throw new Error('Invalid type');
       if (['url', 'form'].includes(type) && !/^https?:\/\//i.test(button.url || '')) throw new Error('Invalid URL');
       if (type === 'phone' && !button.phone) throw new Error('Missing phone');
-      return { id, text: label, type, ...(button.url ? { url: button.url } : {}), ...(button.phone ? { phone: button.phone } : {}) };
+      return {
+        id,
+        text: label,
+        type,
+        ...(button.url ? { url: button.url } : {}),
+        ...(button.phone ? { phone: button.phone } : {}),
+      };
     });
-    if (!buttons.length || new Set(buttons.map((b: any) => b.type)).size > 1) return null;
-    return { text: value.text.trim().slice(0, 1024), buttons, footer: typeof value.footer === 'string' ? value.footer.slice(0, 60) : '' };
+    if (!buttons.length || new Set(buttons.map((b) => b.type)).size > 1) return null;
+
+    const preambleText = cleanSurroundingProse(text.slice(0, span.start));
+    const postambleText = cleanSurroundingProse(text.slice(span.end));
+    const jsonText = value.text.trim();
+    const fullText = mergeProseWithJsonText(preambleText, jsonText, postambleText);
+    const bodyText = fullText.length <= 1024 ? fullText : jsonText.slice(0, 1024);
+
+    return {
+      text: bodyText,
+      fullText,
+      preambleText,
+      jsonText,
+      postambleText,
+      buttons,
+      footer: typeof value.footer === 'string' ? value.footer.slice(0, 60) : '',
+    };
   } catch {
     return null;
   }
+}
+
+// Shared decoding for live agent delivery and the agent test chat.
+export function parseInteractiveReply(text: string) {
+  const extracted = extractInteractiveReply(text);
+  if (!extracted) return null;
+  return {
+    text: extracted.text,
+    buttons: extracted.buttons,
+    footer: extracted.footer,
+  };
 }
 
 const OPEN_ACTION = 'agent_open:';
@@ -45,8 +170,8 @@ export function resolveLinkAction(text: string, history: Array<{ role: string; c
 // Multiple actions use a reply menu, since a native URL CTA carries one URL.
 export function formatAgentLinks(reply: string): string {
   if (reply.startsWith('[FALLBACK]')) return reply;
-  const interactive = parseInteractiveReply(reply);
-  let body: string = interactive?.text || reply;
+  const interactive = extractInteractiveReply(reply);
+  let body: string = interactive?.fullText || reply;
   const actions: Array<{ label: string; url: string }> = [];
   const add = (label: string, url: string) => {
     try {
@@ -56,8 +181,8 @@ export function formatAgentLinks(reply: string): string {
     } catch { /* Never manufacture an invalid action. */ }
   };
   for (const button of interactive?.buttons || []) {
-    if (button.type === 'url' || button.type === 'form') add(button.text, button.url);
-    if (button.type === 'phone') add('WhatsApp Chat', `https://wa.me/${String(button.phone).replace(/\D/g, '')}`);
+    if ((button.type === 'url' || button.type === 'form') && button.url) add(button.text, button.url);
+    if (button.type === 'phone' && button.phone) add('WhatsApp Chat', `https://wa.me/${String(button.phone).replace(/\D/g, '')}`);
   }
   // Match Markdown first, preserving balanced parentheses inside real URLs.
   body = body.replace(/\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g, (_all, label, url) => {
@@ -108,7 +233,7 @@ export function presentAgentReply(reply: string, useButtons: boolean): string {
   if (useButtons) return formatAgentLinks(reply);
   const fallback = reply.startsWith('[FALLBACK]');
   const content = fallback ? reply.slice('[FALLBACK]'.length).trim() : reply;
-  const parsed = parseInteractiveReply(content);
+  const parsed = extractInteractiveReply(content);
   if (!parsed) return reply;
   const actions = parsed.buttons.map((button: any) => {
     const target = button.url || (button.id.startsWith(OPEN_ACTION) ? button.id.slice(OPEN_ACTION.length) : null);
@@ -122,5 +247,5 @@ export function presentAgentReply(reply: string, useButtons: boolean): string {
     if (button.phone) return `${button.text}: ${button.phone}`;
     return button.text;
   });
-  return `${fallback ? '[FALLBACK] ' : ''}${parsed.text}\n\n${actions.join('\n')}`;
+  return `${fallback ? '[FALLBACK] ' : ''}${parsed.fullText}\n\n${actions.join('\n')}`;
 }

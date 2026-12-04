@@ -39,11 +39,12 @@ import {
     syncMissingLidsForOrg,
 } from './baileysContactSync.service.js';
 import { getBotAgentReply } from './ai.service.js';
+import { extractInteractiveReply, extractPlainTextFromStructuredReply } from './agentButtons.js';
 import { shouldRunBaileysBotAutomation } from '../utils/format.js';
 import { performAutoAssignment } from './assignment.service.js';
 import { sendPushNotificationToOrg } from './push.service.js';
 import { transcribeAudioBuffer } from './voice.service.js';
-import { setBotDebounce, clearBotDebounce, getBotLock, setBotLock } from './botDebounce.service.js';
+import { setBotDebounce, clearBotDebounce, getBotLock, setBotLock, bumpBotTurn, isCurrentBotTurn } from './botDebounce.service.js';
 
 const processedBaileysMessages = new Map<string, number>();
 
@@ -1015,20 +1016,28 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                                     }
 
                                     clearBotDebounce(debounceKey);
+                                    const myTurn = bumpBotTurn(debounceKey);
 
                                     setBotDebounce(debounceKey, setTimeout(async () => {
                                         clearBotDebounce(debounceKey);
+                                        if (!isCurrentBotTurn(debounceKey, myTurn)) return;
                                         
                                         // Ensure sequential execution of AI generation for the same conversation
                                         let prevPromise = getBotLock(debounceKey);
                                         
                                         const nextPromise = prevPromise.then(async () => {
                                             try {
+                                                if (!isCurrentBotTurn(debounceKey, myTurn)) return;
                                                 const botResult = await getBotAgentReply({
                                                     organization_id: orgId,
                                                     conversation_id: conv.id,
                                                     text: captionText
                                                 });
+
+                                                if (!isCurrentBotTurn(debounceKey, myTurn)) {
+                                                    console.log(`🤖 [Baileys] Dropping superseded bot reply for conv ${conv.id} (turn ${myTurn})`);
+                                                    return;
+                                                }
 
                                                 if (botResult?.reply) {
                                                     console.log(`🤖 Bot "${botResult.agent?.name}" replying via Baileys to: "${captionText.substring(0, 50)}..."`);
@@ -1036,23 +1045,18 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                                                     const isFallback = replyText.startsWith("[FALLBACK]");
                                                     replyText = replyText.replace("[FALLBACK]", "").trim();
 
-                                                    try {
-                                                        const trimmed = replyText.trim();
-                                                        const firstBrace = trimmed.indexOf("{");
-                                                        const lastBrace = trimmed.lastIndexOf("}");
-                                                        if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-                                                            const jsonCandidate = trimmed.substring(firstBrace, lastBrace + 1);
-                                                            const parsed = JSON.parse(jsonCandidate);
-                                                            if (parsed && typeof parsed === "object" && typeof parsed.text === "string") {
-                                                                replyText = parsed.text;
-                                                                // QR transport has no native URL CTA support. Preserve actions in its text fallback.
-                                                                if (Array.isArray(parsed.buttons)) {
-                                                                    replyText += parsed.buttons.map((button: any) => `\n${button.text || 'Open'}${button.url ? `: ${button.url}` : ''}`).join('');
-                                                                }
-                                                            }
+                                                    const extractedInteractive = extractInteractiveReply(replyText);
+                                                    if (extractedInteractive) {
+                                                        replyText = extractedInteractive.fullText;
+                                                        // QR transport has no native URL CTA support. Preserve actions in its text fallback.
+                                                        if (Array.isArray(extractedInteractive.buttons) && extractedInteractive.buttons.length > 0) {
+                                                            replyText += extractedInteractive.buttons
+                                                                .map((button) => `\n${button.text || 'Open'}${button.url ? `: ${button.url}` : ''}`)
+                                                                .join('');
                                                         }
-                                                    } catch (e) {
-                                                        // Keep original if parsing fails
+                                                    } else {
+                                                        const structuredFallback = extractPlainTextFromStructuredReply(replyText);
+                                                        if (structuredFallback) replyText = structuredFallback;
                                                     }
 
                                                     // Send the reply via Baileys

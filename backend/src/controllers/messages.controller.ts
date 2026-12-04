@@ -8,7 +8,7 @@ import { sessions } from '../services/whatsapp.service.js';
 import { io } from '../socket.js';
 import { triggerHandoffWebhook } from '../services/n8n.service.js';
 import { sendOutboundMessage } from '../services/outboundDispatch.service.js';
-import { clearBotDebounce } from '../services/botDebounce.service.js';
+import { cancelBotReplies } from '../services/botDebounce.service.js';
 import dotenv from "dotenv";
 import { uploadMediaToStorage } from '../services/broadcast.service.js';
 import { decryptToken } from '../utils/crypto.js';
@@ -345,8 +345,8 @@ export async function sendMessage(req: any, res: Response) {
             },
         });
 
-        // Cancel any pending bot debounce timers and mark handoff as human_active
-        clearBotDebounce(conv.id);
+        // Cancel any pending debounce timers and in-flight bot replies, and mark handoff as human_active
+        cancelBotReplies(conv.id);
         const convUpdate: Record<string, any> = {
             handoff_status: 'human_active',
         };
@@ -565,8 +565,8 @@ export async function sendMediaMessage(req: any, res: Response) {
             },
         });
 
-        // Cancel any pending bot debounce timers and mark handoff as human_active
-        clearBotDebounce(conv.id);
+        // Cancel any pending debounce timers and in-flight bot replies, and mark handoff as human_active
+        cancelBotReplies(conv.id);
         const convUpdate: Record<string, any> = {
             handoff_status: 'human_active',
         };
