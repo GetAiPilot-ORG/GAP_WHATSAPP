@@ -427,18 +427,27 @@ export async function getMyProfile(req: any, res: Response) {
             .maybeSingle();
 
         let subscription: any = null;
+        const isSubActive = (sub: any) => {
+            if (!sub || (!sub.plan_id && !sub.plan_label)) return false;
+            const st = String(sub.status || sub.subscription_status || '').toLowerCase();
+            if (!['active', 'trial', 'authenticated', 'created', 'verified'].includes(st) && st !== '') return false;
+            return !sub.expires_at || new Date(sub.expires_at).getTime() > Date.now();
+        };
+
         const targetUserId = ownerMember?.user_id || req.user.id;
         if (targetUserId) {
             const { data: sub } = await supabase
                 .from('app_user_subscriptions')
-                .select('plan_id, plan_label, expires_at, status')
+                .select('plan_id, plan_label, expires_at, status, subscription_status')
                 .eq('user_id', targetUserId)
                 .maybeSingle();
-            subscription = sub;
+            if (isSubActive(sub)) {
+                subscription = sub;
+            }
         }
 
-        // Also fallback to organization plan if subscription in app_user_subscriptions is missing or empty
-        if ((!subscription || (!subscription.plan_id && !subscription.plan_label)) && orgId) {
+        // Also fallback to organization plan if subscription in app_user_subscriptions is missing or expired
+        if (!isSubActive(subscription) && orgId) {
             const { data: org } = await supabase
                 .from('organizations')
                 .select('plan_id, plan_status, is_active, subscription_tier, plan_end_date')
@@ -462,8 +471,8 @@ export async function getMyProfile(req: any, res: Response) {
             }
         }
 
-        // Fallback to active Hub captured payment or admin/tester profile if app_user_subscriptions row is absent
-        if ((!subscription || (!subscription.plan_id && !subscription.plan_label)) && targetUserId) {
+        // Fallback to active Hub captured payment or admin/tester profile if app_user_subscriptions row is absent or expired
+        if (!isSubActive(subscription) && targetUserId) {
             const [{ data: ownerProf }, { data: ownerPayments }] = await Promise.all([
                 supabase
                     .from('profiles')
