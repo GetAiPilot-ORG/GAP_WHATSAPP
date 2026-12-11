@@ -1,7 +1,11 @@
 import { createClient } from "@supabase/supabase-js";
+import "dotenv/config";
 
-const whatsappUrl = "https://uklxlappjcuvdqjvecfh.supabase.co";
-const whatsappKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVrbHhsYXBwamN1dmRxanZlY2ZoIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc2ODE0NzA4MywiZXhwIjoyMDgzNzIzMDgzfQ.8raDYx4BqeVELD691E720qBORhWEI4L68c_ED2JIt5w";
+const whatsappUrl = process.env.SUPABASE_URL;
+const whatsappKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+if (!whatsappUrl || !whatsappKey) {
+  throw new Error("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in environment.");
+}
 
 const wa = createClient(whatsappUrl, whatsappKey);
 

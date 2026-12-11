@@ -8,11 +8,12 @@ import { sessions } from '../services/whatsapp.service.js';
 import { io } from '../socket.js';
 import { triggerHandoffWebhook } from '../services/n8n.service.js';
 import { sendOutboundMessage } from '../services/outboundDispatch.service.js';
-import { clearBotDebounce } from '../services/botDebounce.service.js';
+import { cancelBotReplies } from '../services/botDebounce.service.js';
 import dotenv from "dotenv";
 import { uploadMediaToStorage } from '../services/broadcast.service.js';
 import { decryptToken } from '../utils/crypto.js';
 import { generateConversationSummaryDirect } from '../services/summary.service.js';
+import { dispatchClientWebhookEvent } from '../services/clientWebhooks.service.js';
 dotenv.config({ path: "./.env" });
 
 const N8N_HANDOFF_WEBHOOK_URL = process.env.N8N_HANDOFF_WEBHOOK_URL;
@@ -292,6 +293,14 @@ export async function addReaction(req: any, res: Response) {
             wa_message_id: message.wa_message_id,
             reactions: nextReactions,
         });
+        dispatchClientWebhookEvent(orgId, 'message.reaction', {
+            conversation_id: message.conversation_id,
+            message_id: message.id,
+            wa_message_id: message.wa_message_id,
+            emoji,
+            actor,
+            reactions: nextReactions,
+        });
 
         res.json({ success: true, reactions: nextReactions });
     } catch (err: any) {
@@ -345,8 +354,8 @@ export async function sendMessage(req: any, res: Response) {
             },
         });
 
-        // Cancel any pending bot debounce timers and mark handoff as human_active
-        clearBotDebounce(conv.id);
+        // Cancel any pending debounce timers and in-flight bot replies, and mark handoff as human_active
+        cancelBotReplies(conv.id);
         const convUpdate: Record<string, any> = {
             handoff_status: 'human_active',
         };
@@ -565,8 +574,8 @@ export async function sendMediaMessage(req: any, res: Response) {
             },
         });
 
-        // Cancel any pending bot debounce timers and mark handoff as human_active
-        clearBotDebounce(conv.id);
+        // Cancel any pending debounce timers and in-flight bot replies, and mark handoff as human_active
+        cancelBotReplies(conv.id);
         const convUpdate: Record<string, any> = {
             handoff_status: 'human_active',
         };
