@@ -8,6 +8,7 @@ import {
     derivePhoneForStorage
 } from '../utils/format.js';
 import { syncWhatsAppContactToEcosystemSoon } from '../services/ecosystemSync.service.js';
+import { dispatchClientWebhookEvent } from '../services/clientWebhooks.service.js';
 
 const CONTACT_SELECT = 'id, name, custom_name, phone, wa_id, wa_key, wa_account_id, organization_id, tags, custom_fields, created_at, last_active, contact_type, saved_at, saved_by_user_id, save_source, canonical_contact_id, ecosystem_synced_at, ecosystem_sync_source, ecosystem_sync_status';
 const ADMIN_ROLES = new Set(['admin', 'owner']);
@@ -213,6 +214,24 @@ export async function createContact(req: any, res: Response) {
 
         try { getIO().emit('contact_updated', { contact: data }); } catch(e) {}
         syncWhatsAppContactToEcosystemSoon(data);
+        dispatchClientWebhookEvent(
+            organization_id,
+            'contact.updated',
+            {
+                action: 'created',
+                contact: {
+                    id: data.id,
+                    name: data.name,
+                    custom_name: data.custom_name,
+                    phone: data.phone,
+                    wa_id: data.wa_id,
+                    wa_account_id: data.wa_account_id,
+                    tags: data.tags || [],
+                    custom_fields: data.custom_fields || {},
+                },
+            },
+            { waAccountId: data.wa_account_id || null },
+        );
         res.status(201).json(data);
     } catch (err: any) {
         console.error('Error creating contact:', err);
@@ -421,6 +440,24 @@ export async function updateContact(req: any, res: Response) {
 
         try { getIO().emit('contact_updated', { contact: updated }); } catch(e) {}
         syncWhatsAppContactToEcosystemSoon(updated);
+        dispatchClientWebhookEvent(
+            organization_id,
+            'contact.updated',
+            {
+                action: 'updated',
+                contact: {
+                    id: updated.id,
+                    name: updated.name,
+                    custom_name: updated.custom_name,
+                    phone: updated.phone,
+                    wa_id: updated.wa_id,
+                    wa_account_id: updated.wa_account_id,
+                    tags: updated.tags || [],
+                    custom_fields: updated.custom_fields || {},
+                },
+            },
+            { waAccountId: updated.wa_account_id || null },
+        );
         res.json(updated);
     } catch (err: any) {
         console.error('Error updating contact:', err);
@@ -458,6 +495,24 @@ export async function saveContact(req: any, res: Response) {
 
         try { getIO().emit('contact_updated', { contact: updated }); } catch(e) {}
         syncWhatsAppContactToEcosystemSoon(updated);
+        dispatchClientWebhookEvent(
+            organization_id,
+            'contact.updated',
+            {
+                action: 'updated',
+                contact: {
+                    id: updated.id,
+                    name: updated.name,
+                    custom_name: updated.custom_name,
+                    phone: updated.phone,
+                    wa_id: updated.wa_id,
+                    wa_account_id: updated.wa_account_id,
+                    tags: updated.tags || [],
+                    custom_fields: updated.custom_fields || {},
+                },
+            },
+            { waAccountId: updated.wa_account_id || null },
+        );
         res.json(updated);
     } catch (err: any) {
         console.error('Error saving contact:', err);

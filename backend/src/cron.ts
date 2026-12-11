@@ -25,6 +25,21 @@ export function startCronJobs() {
         }
     }, { noOverlap: true });
 
+    // Daily retention cleanup for Public API idempotency keys, request logs & webhook deliveries (03:23)
+    cron.schedule('23 3 * * *', async () => {
+        try {
+            const { cleanupPublicApiAndWebhookRetention } = await import('./services/clientWebhooks.service.js');
+            const summary = await cleanupPublicApiAndWebhookRetention();
+            if (summary.idempotencyDeleted || summary.apiLogsDeleted || summary.webhookDeliveriesDeleted) {
+                console.log(
+                    `[PublicAPI Retention] Pruned idempotency=${summary.idempotencyDeleted}, api_logs=${summary.apiLogsDeleted}, webhook_deliveries=${summary.webhookDeliveriesDeleted}`,
+                );
+            }
+        } catch (error) {
+            console.error('[PublicAPI Retention] Daily cleanup error:', error);
+        }
+    }, { noOverlap: true });
+
     if (process.env.BROADCAST_QUEUE_ENABLED === 'true') {
         console.log('[broadcast] Legacy campaign cron disabled; BullMQ owns scheduling and recovery');
         return;

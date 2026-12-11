@@ -13,6 +13,7 @@ import dotenv from "dotenv";
 import { uploadMediaToStorage } from '../services/broadcast.service.js';
 import { decryptToken } from '../utils/crypto.js';
 import { generateConversationSummaryDirect } from '../services/summary.service.js';
+import { dispatchClientWebhookEvent } from '../services/clientWebhooks.service.js';
 dotenv.config({ path: "./.env" });
 
 const N8N_HANDOFF_WEBHOOK_URL = process.env.N8N_HANDOFF_WEBHOOK_URL;
@@ -290,6 +291,14 @@ export async function addReaction(req: any, res: Response) {
             conversation_id: message.conversation_id,
             message_id: message.id,
             wa_message_id: message.wa_message_id,
+            reactions: nextReactions,
+        });
+        dispatchClientWebhookEvent(orgId, 'message.reaction', {
+            conversation_id: message.conversation_id,
+            message_id: message.id,
+            wa_message_id: message.wa_message_id,
+            emoji,
+            actor,
             reactions: nextReactions,
         });
 
