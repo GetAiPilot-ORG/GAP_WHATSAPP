@@ -1,8 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import crypto from 'crypto';
 import { supabase } from '../config/supabase.js';
 import { io } from '../socket.js';
 import { storeMessage, upsertConversation } from './messages.service.js';
+import { dispatchClientWebhookEvent } from './clientWebhooks.service.js';
 import {
     sessions,
     latestQrBySession,
@@ -15,6 +17,7 @@ import {
     logger,
     GROUP_NAME_TTL_MS,
     classifyBaileysDisconnect,
+    findLiveBaileysSessionForAccount,
     markBaileysRuntimeStarted,
     unwrapBaileysMessage,
     createSerializedSaveCreds,
@@ -47,6 +50,8 @@ import { transcribeAudioBuffer } from './voice.service.js';
 import { setBotDebounce, clearBotDebounce, getBotLock, setBotLock, bumpBotTurn, isCurrentBotTurn } from './botDebounce.service.js';
 
 const processedBaileysMessages = new Map<string, number>();
+const notifiedConnectedSessions = new Set<string>();
+const apiQrSessionOwners = new Map<string, { organizationId: string; createdAt: number }>();
 
 setInterval(() => {
     const cutoff = Date.now() - 15 * 60 * 1000;
@@ -107,9 +112,9 @@ async function markBaileysAccountStatus(
     phone: string | null | undefined,
     status: 'pending' | 'disconnected',
     connectionStatus: 'DISCONNECTED' | 'WARNING' = 'DISCONNECTED',
-) {
+): Promise<{ id: string; organization_id: string } | null> {
     const cleanPhone = String(phone || '').replace(/\D+/g, '');
-    if (!supabase || !cleanPhone) return;
+    if (!supabase || !cleanPhone) return null;
 
     const now = new Date().toISOString();
     const baseQuery = () => {
@@ -123,15 +128,19 @@ async function markBaileysAccountStatus(
             })
             .eq('phone_number_id', cleanPhone);
         if (orgId) q = q.eq('organization_id', orgId);
-        return q;
+        return q.select('id, organization_id').maybeSingle();
     };
 
-    const { error } = await baseQuery();
-    if (error && (error.message?.includes('column') || error.message?.includes('does not exist'))) {
+    const { data, error } = await baseQuery();
+    if (!error) return (data as any) || null;
+
+    if (error.message?.includes('column') || error.message?.includes('does not exist')) {
         let fallback = supabase.from('w_wa_accounts').update({ status }).eq('phone_number_id', cleanPhone);
         if (orgId) fallback = fallback.eq('organization_id', orgId);
-        await fallback;
+        const { data: fbData } = await fallback.select('id, organization_id').maybeSingle();
+        return (fbData as any) || null;
     }
+    return null;
 }
 
 async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: string | null = null) {
@@ -1234,12 +1243,30 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                         console.error("Failed to clear session:", e);
                     }
 
-                    await markBaileysAccountStatus(
+                    const updatedAccount = await markBaileysAccountStatus(
                         organization_id,
                         disconnectedPhone,
                         decision.reason === 'logged_out' ? 'disconnected' : 'pending',
                         'DISCONNECTED',
                     );
+                    notifiedConnectedSessions.delete(sessionId);
+                    const disconnectOrgId = updatedAccount?.organization_id || organization_id;
+                    if (disconnectOrgId) {
+                        dispatchClientWebhookEvent(
+                            disconnectOrgId,
+                            'account.disconnected',
+                            {
+                                wa_account_id: updatedAccount?.id || null,
+                                phone: disconnectedPhone,
+                                connection_type: 'qr',
+                                reason: decision.reason,
+                                status_code: statusCode || null,
+                                reconnect_required: true,
+                                disconnected_at: new Date().toISOString(),
+                            },
+                            { waAccountId: updatedAccount?.id || null },
+                        );
+                    }
 
                     socket?.emit?.('status', 'ready');
                     if (decision.reason === 'bad_session') {
@@ -1251,7 +1278,25 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                 if (decision.action === 'stop_conflict') {
                     console.log("⚠️ Conflict detected (440). Another WhatsApp Web session might be active.");
                     reconnectAttempts.delete(sessionId);
-                    await markBaileysAccountStatus(organization_id, disconnectedPhone, 'pending', 'DISCONNECTED');
+                    const updatedAccount = await markBaileysAccountStatus(organization_id, disconnectedPhone, 'pending', 'DISCONNECTED');
+                    notifiedConnectedSessions.delete(sessionId);
+                    const conflictOrgId = updatedAccount?.organization_id || organization_id;
+                    if (conflictOrgId) {
+                        dispatchClientWebhookEvent(
+                            conflictOrgId,
+                            'account.disconnected',
+                            {
+                                wa_account_id: updatedAccount?.id || null,
+                                phone: disconnectedPhone,
+                                connection_type: 'qr',
+                                reason: decision.reason,
+                                status_code: statusCode || 440,
+                                reconnect_required: true,
+                                disconnected_at: new Date().toISOString(),
+                            },
+                            { waAccountId: updatedAccount?.id || null },
+                        );
+                    }
                     socket?.emit?.('status', 'disconnected');
                     socket?.emit?.('conflict_detected', { message: 'Another WhatsApp Web session is active. Close it and reconnect.' });
                     return;
@@ -1294,8 +1339,23 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
 
                 if (connectedAccount && orgId) {
                     try {
-                        await upsertBaileysWaAccount(orgId, connectedAccount);
+                        const upsertedAccountId = await upsertBaileysWaAccount(orgId, connectedAccount);
                         console.log(`✅ Upserted wa_account for ${connectedAccount}`);
+                        if (!notifiedConnectedSessions.has(sessionId)) {
+                            notifiedConnectedSessions.add(sessionId);
+                            dispatchClientWebhookEvent(
+                                orgId,
+                                'account.connected',
+                                {
+                                    wa_account_id: upsertedAccountId,
+                                    phone: connectedAccount,
+                                    connection_type: 'qr',
+                                    status: 'connected',
+                                    connected_at: new Date().toISOString(),
+                                },
+                                { waAccountId: upsertedAccountId },
+                            );
+                        }
                     } catch (err) {
                         console.error("Failed to upsert wa_account:", err);
                     }
@@ -1613,6 +1673,237 @@ io.on("connection", (socket) => {
         }
     });
 });
+
+// --- Programmatic White-Label QR Helpers (Public API /api/v1/accounts/qr/*) ---
+
+function readPersistedSessionOrgId(sessionId: string): string | null {
+    try {
+        const orgFile = path.join('baileys_auth_info', sessionId, 'org_id.txt');
+        if (fs.existsSync(orgFile)) {
+            return fs.readFileSync(orgFile, 'utf8').trim() || null;
+        }
+    } catch {
+        // ignore read failures
+    }
+    return null;
+}
+
+export function isValidProgrammaticSessionId(sessionId: string): boolean {
+    return /^session_[A-Za-z0-9_-]{6,64}$/.test(String(sessionId || '').trim());
+}
+
+export async function startProgrammaticQrSession(
+    organizationId: string,
+    opts: { waitForQrMs?: number } = {},
+): Promise<{
+    session_id: string;
+    status: 'waiting_for_scan' | 'initializing' | 'connected';
+    qr: string | null;
+    qr_updated_at: string | null;
+    expires_in_seconds: number;
+}> {
+    const sessionId = `session_api_${crypto.randomBytes(8).toString('hex')}`;
+    const waitMs = Math.min(Math.max(Number(opts.waitForQrMs ?? 5000), 500), 12000);
+    apiQrSessionOwners.set(sessionId, { organizationId, createdAt: Date.now() });
+
+    let resolvedQr: string | null = null;
+    let qrResolver: ((qr: string) => void) | null = null;
+    const qrPromise = new Promise<string | null>((resolve) => {
+        qrResolver = (qr: string) => resolve(qr);
+        setTimeout(() => resolve(null), waitMs);
+    });
+
+    const headlessSocket = {
+        data: { organization_id: organizationId, qrRequestedSessions: new Set([sessionId]) },
+        emit: (event: string, payload: any) => {
+            if (event === 'qr' && typeof payload === 'string' && payload) {
+                resolvedQr = payload;
+                qrResolver?.(payload);
+                qrResolver = null;
+            }
+        },
+    };
+
+    // Start Baileys asynchronously while waiting briefly for the first QR frame
+    void setupBaileys(sessionId, headlessSocket, organizationId).catch((err) => {
+        console.error(`[Baileys API QR] setupBaileys failed for ${sessionId}:`, err?.message || err);
+    });
+
+    const firstQr = (await qrPromise) || resolvedQr || latestQrBySession.get(sessionId)?.qr || null;
+    const cached = latestQrBySession.get(sessionId);
+    const liveSock = sessions.get(sessionId);
+    if (liveSock?.user?.id) {
+        return {
+            session_id: sessionId,
+            status: 'connected',
+            qr: null,
+            qr_updated_at: null,
+            expires_in_seconds: 0,
+        };
+    }
+
+    return {
+        session_id: sessionId,
+        status: firstQr ? 'waiting_for_scan' : 'initializing',
+        qr: firstQr,
+        qr_updated_at: cached?.createdAt ? new Date(cached.createdAt).toISOString() : firstQr ? new Date().toISOString() : null,
+        expires_in_seconds: 60,
+    };
+}
+
+export async function getProgrammaticQrSessionStatus(
+    organizationId: string,
+    sessionId: string,
+): Promise<{
+    found: boolean;
+    session_id: string;
+    status?: 'connected' | 'waiting_for_scan' | 'initializing' | 'expired';
+    qr?: string | null;
+    qr_updated_at?: string | null;
+    phone?: string | null;
+    account_id?: string | null;
+}> {
+    if (!isValidProgrammaticSessionId(sessionId)) {
+        return { found: false, session_id: sessionId };
+    }
+
+    const ownerRecord = apiQrSessionOwners.get(sessionId);
+    const persistedOrg = ownerRecord?.organizationId || readPersistedSessionOrgId(sessionId);
+    if (!persistedOrg || persistedOrg !== organizationId) {
+        return { found: false, session_id: sessionId };
+    }
+
+    const liveSock = sessions.get(sessionId);
+    if (liveSock?.user?.id) {
+        const phone = String(liveSock.user.id).split(':')[0].split('@')[0].replace(/\D+/g, '') || null;
+        let accountId: string | null = null;
+        if (phone && supabase) {
+            const { data } = await supabase
+                .from('w_wa_accounts')
+                .select('id')
+                .eq('organization_id', organizationId)
+                .eq('phone_number_id', phone)
+                .maybeSingle();
+            accountId = data?.id || null;
+        }
+        return {
+            found: true,
+            session_id: sessionId,
+            status: 'connected',
+            qr: null,
+            qr_updated_at: null,
+            phone,
+            account_id: accountId,
+        };
+    }
+
+    const cachedQr = latestQrBySession.get(sessionId);
+    if (cachedQr?.qr && Date.now() - cachedQr.createdAt < 75_000) {
+        return {
+            found: true,
+            session_id: sessionId,
+            status: 'waiting_for_scan',
+            qr: cachedQr.qr,
+            qr_updated_at: new Date(cachedQr.createdAt).toISOString(),
+            phone: null,
+            account_id: null,
+        };
+    }
+
+    if (initializingSessions.has(sessionId) || (ownerRecord && Date.now() - ownerRecord.createdAt < 15_000)) {
+        return {
+            found: true,
+            session_id: sessionId,
+            status: 'initializing',
+            qr: null,
+            qr_updated_at: null,
+            phone: null,
+            account_id: null,
+        };
+    }
+
+    return {
+        found: true,
+        session_id: sessionId,
+        status: 'expired',
+        qr: null,
+        qr_updated_at: null,
+        phone: null,
+        account_id: null,
+    };
+}
+
+export async function disconnectProgrammaticQrAccount(
+    organizationId: string,
+    account: { id: string; phone_number_id?: string | null; display_phone_number?: string | null },
+): Promise<{ disconnected: boolean; session_id: string | null }> {
+    const live = findLiveBaileysSessionForAccount(account);
+    const sid = live.sessionId;
+    const phone =
+        String(live.phone || account.phone_number_id || account.display_phone_number || '').replace(/\D+/g, '') || null;
+
+    if (sid) {
+        initializingSessions.delete(sid);
+        reconnectAttempts.delete(sid);
+        latestQrBySession.delete(sid);
+        sessionPhoneMap.delete(sid);
+        notifiedConnectedSessions.delete(sid);
+        apiQrSessionOwners.delete(sid);
+
+        const sock = sessions.get(sid);
+        if (sock) {
+            try {
+                await sock.logout();
+            } catch {
+                // ignore logout errors when socket already closed
+            }
+            try {
+                sock.end(undefined);
+            } catch {
+                // ignore
+            }
+            sessions.delete(sid);
+        }
+
+        const sessionDir = path.join('baileys_auth_info', sid);
+        if (fs.existsSync(sessionDir)) {
+            setTimeout(() => {
+                try {
+                    fs.rmSync(sessionDir, { recursive: true, force: true });
+                } catch {
+                    // ignore cleanup failure
+                }
+            }, 300);
+        }
+    }
+
+    if (phone) {
+        await markBaileysAccountStatus(organizationId, phone, 'disconnected', 'DISCONNECTED');
+    } else if (supabase) {
+        await supabase
+            .from('w_wa_accounts')
+            .update({ status: 'disconnected' })
+            .eq('id', account.id)
+            .eq('organization_id', organizationId);
+    }
+
+    dispatchClientWebhookEvent(
+        organizationId,
+        'account.disconnected',
+        {
+            wa_account_id: account.id,
+            phone,
+            connection_type: 'qr',
+            reason: 'api_disconnect',
+            status_code: null,
+            reconnect_required: true,
+            disconnected_at: new Date().toISOString(),
+        },
+        { waAccountId: account.id },
+    );
+
+    return { disconnected: true, session_id: sid };
+}
 
 // --- Auto-Initialize existing sessions ---
 function autoInitializeSessions() {

@@ -12,6 +12,7 @@ import { setBotDebounce, clearBotDebounce, getBotLock, setBotLock, bumpBotTurn, 
 import { sendPushNotificationToOrg } from './push.service.js';
 import { sendOutboundMessage } from './outboundDispatch.service.js';
 import { isGroupOrChannelWaId, isNonIndividualThreadContact } from '../utils/format.js';
+import { dispatchClientWebhookEvent } from './clientWebhooks.service.js';
 
 export interface InboundMediaPayload {
   buffer?: Buffer;
@@ -141,6 +142,20 @@ export async function ingestInboundMessage(
         wa_message_id: reaction.targetWaMessageId,
         reactions: nextReactions,
       });
+      dispatchClientWebhookEvent(
+        organizationId,
+        'message.reaction',
+        {
+          conversation_id: targetMessage.conversation_id,
+          message_id: targetMessage.id,
+          wa_message_id: reaction.targetWaMessageId,
+          wa_account_id: waAccountId || null,
+          emoji: reaction.emoji || null,
+          from: reaction.from || contactWaId,
+          reactions: nextReactions,
+        },
+        { waAccountId: waAccountId || null },
+      );
 
       return {
         status: 'reaction_applied',

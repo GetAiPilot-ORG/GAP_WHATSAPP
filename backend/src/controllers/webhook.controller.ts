@@ -7,6 +7,7 @@ import { io } from '../socket.js';
 import { performAutoAssignment } from '../services/assignment.service.js';
 
 import { storeMessage, upsertConversation, refundWhatsappMessage } from '../services/messages.service.js';
+import { dispatchClientWebhookEvent } from '../services/clientWebhooks.service.js';
 import { sendTextMessage, applyReactionUpdate, downloadMetaMedia, sendInteractiveButtons, sendFlowMediaMessageMeta, sendInteractiveList, sendTypingIndicator } from '../services/messages.sender.js';
 import { processFlowEngine } from '../services/flows.service.js';
 import { upsertContact } from '../services/contacts.service.js';
@@ -1086,6 +1087,20 @@ export async function handleWebhook(req: any, res: Response) {
                 wa_message_id: targetWaId,
                 reactions: nextReactions,
               });
+              dispatchClientWebhookEvent(
+                organization_id,
+                'message.reaction',
+                {
+                  conversation_id: target.conversation_id,
+                  message_id: target.id,
+                  wa_message_id: targetWaId,
+                  wa_account_id,
+                  emoji: emoji || null,
+                  from,
+                  reactions: nextReactions,
+                },
+                { waAccountId: wa_account_id },
+              );
               webhookLog("reaction.update.ok", {
                 requestId,
                 targetWaId,
@@ -2148,6 +2163,20 @@ export async function handleWebhook(req: any, res: Response) {
           wa_message_id,
           status: newStatus,
         });
+        dispatchClientWebhookEvent(
+          organization_id,
+          'message.status_updated',
+          {
+            message_id: existingMessage?.id || null,
+            wa_message_id,
+            wa_account_id,
+            status: newStatus,
+            recipient_id: status.recipient_id || null,
+            error_message: errorMessage || null,
+            timestamp: status.timestamp || null,
+          },
+          { waAccountId: wa_account_id },
+        );
       }
 
       // Sync status update to whatsapp_message_usage_logs for analytics accuracy

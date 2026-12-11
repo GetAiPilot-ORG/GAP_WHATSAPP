@@ -2,6 +2,7 @@ import { supabase } from '../config/supabase.js';
 import { DEFAULT_BILLING_CURRENCY, DEFAULT_BILLING_MARKET, DEFAULT_WHATSAPP_RATE_CARD } from '../utils/billing.js';
 import { isNonIndividualThreadContact } from '../utils/format.js';
 import { io } from '../socket.js';
+import { dispatchClientWebhookEvent } from './clientWebhooks.service.js';
 
 
 export type WhatsappBillingCategory = 'marketing' | 'utility' | 'authentication' | 'service';
@@ -377,6 +378,29 @@ export async function storeMessage(params: {
             }
         }
     }
+    if (data && !params.is_internal_note && params.organization_id) {
+        dispatchClientWebhookEvent(
+            params.organization_id,
+            params.direction === 'inbound' ? 'message.received' : 'message.sent',
+            {
+                message_id: data.id,
+                wa_message_id: data.wa_message_id || params.wa_message_id || null,
+                conversation_id: params.conversation_id || null,
+                contact_id: params.contact_id || null,
+                direction: params.direction,
+                type: params.type,
+                text: textBody,
+                media_url: mediaUrl,
+                media_mime: mediaMime,
+                status: params.status,
+                sender_type: senderType,
+                is_bot_reply: isBotReply,
+                created_at: data.created_at || new Date().toISOString(),
+            },
+            { waAccountId: (params as any).wa_account_id || params.metadata?.wa_account_id || null },
+        );
+    }
+
     return data;
 }
 

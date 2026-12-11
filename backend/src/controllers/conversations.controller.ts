@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { supabase } from '../config/supabase.js';
 import { getIO } from '../config/socket.js';
 import { derivePhoneForStorage, normalizeIndianPhoneKey, isUuid, isNonIndividualThreadContact } from '../utils/format.js';
+import { dispatchClientWebhookEvent } from '../services/clientWebhooks.service.js';
 
 const DEFAULT_CONVERSATION_PAGE_SIZE = 50;
 const MAX_CONVERSATION_PAGE_SIZE = 100;
@@ -312,6 +313,11 @@ export async function assignConversation(req: any, res: Response) {
             getIO().to(`org:${orgId}`).emit('conversation_assigned', { conversation_id: id, assigned_to: normalizedAgentId }); 
             getIO().to(`org:${orgId}`).emit('chat_assigned', { conversation_id: id, assigned_to: normalizedAgentId }); 
         } catch(e) {}
+        dispatchClientWebhookEvent(orgId, 'conversation.updated', {
+            conversation_id: id,
+            assigned_to: normalizedAgentId,
+            updated_fields: ['assigned_to'],
+        });
         res.json({ success: true, conversation: updated });
     } catch (err: any) {
         res.status(500).json({ error: err.message });
@@ -348,6 +354,12 @@ export async function updateConversationMeta(req: any, res: Response) {
         if (!data) return res.status(404).json({ error: 'Conversation not found' });
 
         try { getIO().to(`org:${orgId}`).emit('conversation_updated', data); } catch(e) {}
+        dispatchClientWebhookEvent(orgId, 'conversation.updated', {
+            conversation_id: data.id,
+            status: data.status,
+            labels: data.labels || [],
+            updated_fields: Object.keys(payload),
+        });
         res.json({ success: true, conversation: data });
     } catch (err: any) {
         res.status(500).json({ error: err.message || 'Failed to update conversation' });
