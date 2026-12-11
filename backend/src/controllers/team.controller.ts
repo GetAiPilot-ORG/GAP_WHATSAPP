@@ -513,11 +513,9 @@ export async function getMyProfile(req: any, res: Response) {
                 ownerProf?.is_admin ||
                 ['admin', 'tester'].includes(String(ownerProf?.role || '').toLowerCase())
             ) {
-                const profSub = String(ownerProf?.subscription || '').toLowerCase();
-                const isEnt = profSub.includes('enterprise') || profSub.includes('enterprice') || profSub.includes('scale');
                 subscription = {
-                    plan_id: isEnt ? 'gap_enterprise' : 'gap_core',
-                    plan_label: isEnt ? 'GAP Enterprise' : 'GAP Core',
+                    plan_id: 'gap_enterprise',
+                    plan_label: 'GAP Enterprise',
                     status: 'active',
                     expires_at: null
                 };

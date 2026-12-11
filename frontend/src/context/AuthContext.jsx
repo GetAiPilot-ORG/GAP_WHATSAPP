@@ -72,23 +72,71 @@ export function AuthProvider({ children }) {
                 }
             }
 
-            // Fallback for direct owners if endpoint is loading or unreachable
+            // Fallback for direct owners if endpoint is loading, 404, or unreachable
             setUserRole(prev => prev || (loginType === 'agent' ? 'agent' : 'owner'));
 
-            const { data: sub } = await supabase
-                .from('app_user_subscriptions')
-                .select('plan_id, plan_label, expires_at, status')
-                .eq('user_id', sessionUser.id)
-                .maybeSingle();
+            const [{ data: sub }, { data: prof }, { data: payments }] = await Promise.all([
+                supabase
+                    .from('app_user_subscriptions')
+                    .select('plan_id, plan_label, expires_at, status, subscription_status')
+                    .eq('user_id', sessionUser.id)
+                    .maybeSingle(),
+                supabase
+                    .from('profiles')
+                    .select('is_admin, role, subscription')
+                    .eq('id', sessionUser.id)
+                    .maybeSingle(),
+                supabase
+                    .from('app_subscription_payments')
+                    .select('plan_id, plan_label, charged_at, created_at, raw, payment_status')
+                    .eq('user_id', sessionUser.id)
+                    .order('created_at', { ascending: false })
+                    .limit(5)
+            ]);
 
+            const nowMs = Date.now();
+            const isPrivileged = Boolean(prof?.is_admin) || ['admin', 'tester'].includes(String(prof?.role || '').toLowerCase());
+            const subStatusStr = String(sub?.status || sub?.subscription_status || '').toLowerCase();
             const expiresAt = sub?.expires_at ? new Date(sub.expires_at).getTime() : 0;
-            const isSubActive = sub && (sub.status === 'active' || sub.status === 'trial') && (!sub.expires_at || expiresAt > Date.now());
-            let resolvedPlan = isSubActive
-                ? (sub?.plan_label || sub?.plan_id || 'GAP Max')
-                : 'Free Plan';
-            const resolvedStatus = isSubActive ? 'active' : (sub ? 'expired' : 'inactive');
-            resolvedPlan = resolvePlanName(resolvedPlan);
+            const isSubActive = Boolean(
+                sub?.plan_id &&
+                sub.plan_id !== 'free' &&
+                sub.plan_id !== 'free_trial' &&
+                (isPrivileged ||
+                    ((subStatusStr === 'active' || subStatusStr === 'trial' || subStatusStr === 'prepaid' || subStatusStr === 'captured' || subStatusStr === 'trialing' || subStatusStr === '') &&
+                        (!sub.expires_at || expiresAt > nowMs)))
+            );
 
+            let resolvedPlan = 'Free Plan';
+            let resolvedStatus = sub ? 'expired' : 'inactive';
+
+            if (isSubActive) {
+                resolvedPlan = sub?.plan_label || sub?.plan_id || 'GAP Enterprise';
+                resolvedStatus = 'active';
+            } else {
+                // Check recent captured payments if app_user_subscriptions is missing/stale
+                const activePayment = (payments || []).find((p) => {
+                    if (p?.payment_status === 'failed' || p?.plan_id === 'free_trial') return false;
+                    if (Array.isArray(p?.raw?.active_plans)) {
+                        return p.raw.active_plans.some((ap) => ap?.expires_at && new Date(ap.expires_at).getTime() > nowMs && ap?.plan_id !== 'free_trial');
+                    }
+                    const ts = p?.charged_at || p?.created_at;
+                    return ts ? new Date(ts).getTime() + 32 * 86400000 > nowMs : false;
+                });
+
+                if (activePayment) {
+                    const activeAp = Array.isArray(activePayment?.raw?.active_plans)
+                        ? activePayment.raw.active_plans.find((ap) => ap?.expires_at && new Date(ap.expires_at).getTime() > nowMs && ap?.plan_id !== 'free_trial')
+                        : null;
+                    resolvedPlan = activeAp?.plan_label || activeAp?.plan_id || activePayment.plan_label || activePayment.plan_id || 'GAP Core';
+                    resolvedStatus = 'active';
+                } else if (isPrivileged) {
+                    resolvedPlan = 'GAP Enterprise';
+                    resolvedStatus = 'active';
+                }
+            }
+
+            resolvedPlan = resolvePlanName(resolvedPlan);
             setUser(prev => prev ? { ...prev, plan: resolvedPlan, subscription_status: resolvedStatus, subscription_checked: true } : null);
         } catch (err) {
             console.error('[AUTH] fetchUserProfile error:', err);
