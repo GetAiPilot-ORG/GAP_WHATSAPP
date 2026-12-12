@@ -8,14 +8,65 @@ const PLAN_RANKS: Record<string, number> = {
     enterprise: 40,
 };
 
-export function normalizeWhatsappPlanId(planId: any): string | null {
-    const value = String(planId || '').toLowerCase();
-    if (value.includes('enterprise') || value.includes('enterprice') || value.includes('scale') || value.includes('ultimate') || value.includes('max')) return 'enterprise';
-    if (value.includes('pro') || value.includes('premium')) return 'pro';
-    if (value.includes('growth') || value.includes('core') || value.includes('all_in_one') || value.includes('bundle')) return 'growth';
-    if (value.includes('starter')) return 'starter';
-    if (value === 'free' || value.includes('trial')) return 'free';
+const NON_WHATSAPP_PREFIXES = [
+    'calling', 'call_', 'voice', 'telecalling',
+    'telegram', 'tg_', 'social', 'spstarter', 'spgrowth', 'slite', 'sgrowth', 'crm_'
+];
+
+function parsePlanList(raw: any): string[] {
+    if (!raw) return [];
+    const s = String(raw).trim();
+    if (!s) return [];
+    if (s.startsWith('[') && s.endsWith(']')) {
+        try {
+            const parsed = JSON.parse(s);
+            if (Array.isArray(parsed)) return parsed.map(v => String(v || '').trim()).filter(Boolean);
+        } catch {
+            // fall through
+        }
+    }
+    return [s];
+}
+
+function isGlobalBundlePlan(value: string): boolean {
+    return (
+        value.includes('enterprise') ||
+        value.includes('enterprice') ||
+        value.includes('gap_scale') ||
+        value.includes('gap_core') ||
+        value.includes('gap core') ||
+        value.includes('gap_max') ||
+        value.includes('all_in_one') ||
+        value.includes('bundle') ||
+        value.includes('ultimate')
+    );
+}
+
+function normalizeSingleWhatsappPlanId(raw: any): string | null {
+    const value = String(raw || '').trim().toLowerCase();
+    if (!value || value === 'free' || value === 'free_trial' || value.includes('trial')) {
+        return value === 'free' || value.includes('trial') ? 'free' : null;
+    }
+
+    if (!isGlobalBundlePlan(value) && NON_WHATSAPP_PREFIXES.some(prefix => value.includes(prefix))) {
+        return null;
+    }
+
+    if (value.includes('enterprise') || value.includes('enterprice') || value.includes('gap_scale') || value.includes('ultimate') || value.includes('gap_max')) return 'enterprise';
+    if (value === 'pro' || value.includes('whatsapp_pro') || value.includes('wa_pro') || value.includes('wp_pro') || value.includes('whatsapp_premium')) return 'pro';
+    if (value.includes('gap_core') || value.includes('gap core') || value.includes('all_in_one') || value.includes('bundle') || value === 'growth' || value.includes('whatsapp_growth') || value.includes('wa_growth') || value.includes('wp_growth')) return 'growth';
+    if (value === 'starter' || value.includes('whatsapp_starter') || value.includes('wa_starter') || value.includes('wp_starter')) return 'starter';
     return null;
+}
+
+export function normalizeWhatsappPlanId(planId: any): string | null {
+    const items = parsePlanList(planId);
+    if (!items.length) return null;
+    const normalized = items
+        .map(normalizeSingleWhatsappPlanId)
+        .filter((id): id is string => !!id && PLAN_RANKS[id] !== undefined)
+        .sort((a, b) => PLAN_RANKS[b] - PLAN_RANKS[a]);
+    return normalized[0] || null;
 }
 
 export async function getOrganizationPlanLimits(organizationId: string) {
@@ -32,21 +83,38 @@ export async function getOrganizationPlanLimits(organizationId: string) {
         .eq('role', 'owner')
         .maybeSingle();
 
-    const { data: subscription } = owner?.user_id
-        ? await supabase
-            .from('app_user_subscriptions')
-            .select('plan_id, status, expires_at')
-            .eq('user_id', owner.user_id)
-            .maybeSingle()
-        : { data: null };
+    const [{ data: subscription }, { data: ownerProf }] = owner?.user_id
+        ? await Promise.all([
+            supabase
+                .from('app_user_subscriptions')
+                .select('plan_id, status, subscription_status, expires_at')
+                .eq('user_id', owner.user_id)
+                .maybeSingle(),
+            supabase
+                .from('profiles')
+                .select('is_admin, role')
+                .eq('id', owner.user_id)
+                .maybeSingle(),
+        ])
+        : [{ data: null }, { data: null }];
 
-    const subscriptionActive = subscription
-        && subscription.status === 'active'
-        && (!subscription.expires_at || new Date(subscription.expires_at).getTime() > Date.now());
-    const planId = [org?.plan_id, subscriptionActive ? subscription.plan_id : null]
-        .map(normalizeWhatsappPlanId)
-        .filter((id): id is string => !!id)
-        .sort((a, b) => PLAN_RANKS[b] - PLAN_RANKS[a])[0] || null;
+    const ownerRole = String(ownerProf?.role || '').toLowerCase();
+    const isOwnerAdmin = Boolean(ownerProf?.is_admin) || ownerRole === 'admin';
+    const isOwnerTester = !isOwnerAdmin && ownerRole === 'tester';
+
+    const subStatus = String(subscription?.status || subscription?.subscription_status || '').toLowerCase();
+    const subscriptionActive = Boolean(
+        subscription &&
+        (subStatus === '' || ['active', 'trial', 'prepaid', 'captured', 'trialing', 'authenticated'].includes(subStatus)) &&
+        (!subscription.expires_at || new Date(subscription.expires_at).getTime() > Date.now())
+    );
+    const planId = isOwnerAdmin
+        ? 'enterprise'
+        : isOwnerTester
+            ? 'growth'
+            : subscriptionActive
+                ? normalizeWhatsappPlanId(subscription?.plan_id)
+                : null;
     const { data: plan } = planId
         ? await supabase
             .from('whatsapp_subscription_plans')
