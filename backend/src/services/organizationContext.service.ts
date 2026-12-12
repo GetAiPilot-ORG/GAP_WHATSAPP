@@ -53,20 +53,35 @@ export async function checkOrganizationSubscription(orgId: string): Promise<bool
     const isActive = sub.status === 'active' || !sub.expires_at || expiresAt > Date.now();
     if (!isActive) return false;
 
-    const plan = `${sub.plan_id || ''} ${sub.plan_label || ''}`.toLowerCase();
+    const rawPlan = `${sub.plan_id || ''} ${sub.plan_label || ''}`.toLowerCase();
+    const isGlobalPlan =
+      rawPlan.includes('all_in_one') ||
+      rawPlan.includes('bundle') ||
+      rawPlan.includes('ultimate') ||
+      rawPlan.includes('gap_core') ||
+      rawPlan.includes('gap core') ||
+      rawPlan.includes('gap_max') ||
+      rawPlan.includes('gap_pro') ||
+      rawPlan.includes('gap_enterprise') ||
+      rawPlan.includes('gap_enterprice') ||
+      rawPlan.includes('gap_scale') ||
+      rawPlan.includes('enterprise') ||
+      rawPlan.includes('enterprice');
+
+    const isOtherPlatformOnly =
+      !isGlobalPlan &&
+      ['calling', 'call_', 'voice', 'telecalling', 'telegram', 'tg_', 'social', 'crm_'].some(p => rawPlan.includes(p));
+
     const isWhatsAppPlan =
-      plan.includes('whatsapp') ||
-      plan.includes('all_in_one') ||
-      plan.includes('bundle') ||
-      plan.includes('ultimate') ||
-      plan.includes('starter') ||
-      plan.includes('growth') ||
-      plan.includes('pro') ||
-      plan.includes('gap') ||
-      plan.includes('max') ||
-      plan.includes('core') ||
-      plan.includes('trial') ||
-      plan.includes('enterprise');
+      !isOtherPlatformOnly &&
+      (isGlobalPlan ||
+        rawPlan.includes('whatsapp') ||
+        rawPlan.includes('wa_') ||
+        rawPlan.includes('wp_') ||
+        rawPlan.includes('starter') ||
+        rawPlan.includes('growth') ||
+        rawPlan.includes('pro') ||
+        rawPlan.includes('trial'));
 
     return isWhatsAppPlan;
   } catch (err: any) {
