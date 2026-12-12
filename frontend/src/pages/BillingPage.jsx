@@ -1362,7 +1362,7 @@ export default function BillingPage() {
                                                                             <div class="company-details">
                                                                                 Get AI Pilot Automation<br>
                                                                                 India<br>
-                                                                                support@getaipilot.in
+                                                                                support@getaipilot.com
                                                                             </div>
                                                                         </div>
                                                                         <div class="invoice-title">INVOICE</div>
@@ -1419,7 +1419,7 @@ export default function BillingPage() {
                                                                         Thank you for choosing Get AI Pilot.<br>
                                                                         This invoice is generated for your wallet recharge and account services.<br>
                                                                         Taxes, if applicable, are calculated from the saved billing profile and local regulations.<br>
-                                                                        For billing support, contact support@getaipilot.in.
+                                                                        For billing support, contact support@getaipilot.com.
                                                                     </div>
                                                                 </div>
                                                                 <script>setTimeout(() => window.print(), 500);</script>
