@@ -426,99 +426,128 @@ export async function getMyProfile(req: any, res: Response) {
             .eq('role', 'owner')
             .maybeSingle();
 
+        const parsePlanTokens = (rawVal: any): string[] => {
+            if (!rawVal) return [];
+            const s = String(rawVal).trim();
+            if (!s) return [];
+            if (s.startsWith('[') && s.endsWith(']')) {
+                try {
+                    const parsed = JSON.parse(s);
+                    if (Array.isArray(parsed)) return parsed.map((v: any) => String(v || '').trim()).filter(Boolean);
+                } catch {
+                    // fall through
+                }
+            }
+            return [s];
+        };
+
+        const isWhatsAppOrGlobalToken = (planIdRaw: any, planLabelRaw?: any): boolean => {
+            const combined = `${planIdRaw || ''} ${planLabelRaw || ''}`.trim().toLowerCase();
+            if (!combined || combined === 'free' || combined === 'free_trial') return false;
+            const isGlobal =
+                combined.includes('enterprise') ||
+                combined.includes('enterprice') ||
+                combined.includes('gap_scale') ||
+                combined.includes('gap_core') ||
+                combined.includes('gap core') ||
+                combined.includes('gap_max') ||
+                combined.includes('all_in_one') ||
+                combined.includes('bundle') ||
+                combined.includes('ultimate');
+            if (isGlobal) return true;
+
+            const isOtherPlatformOnly = ['calling', 'call_', 'voice', 'telecalling', 'telegram', 'tg_', 'social', 'spstarter', 'spgrowth', 'slite', 'sgrowth', 'crm_']
+                .some(prefix => combined.includes(prefix));
+            if (isOtherPlatformOnly) return false;
+
+            return (
+                combined.includes('whatsapp') ||
+                combined.includes('wa_') ||
+                combined.includes('wp_') ||
+                combined === 'starter' ||
+                combined === 'growth' ||
+                combined === 'pro'
+            );
+        };
+
+        const filterWhatsAppSubscription = (sub: any) => {
+            if (!sub) return null;
+            const ids = parsePlanTokens(sub.plan_id);
+            const labels = parsePlanTokens(sub.plan_label);
+            if (!ids.length) {
+                return isWhatsAppOrGlobalToken(sub.plan_id, sub.plan_label) ? sub : null;
+            }
+            const eligibleIndices = ids
+                .map((id, idx) => (isWhatsAppOrGlobalToken(id, labels[idx]) ? idx : -1))
+                .filter(idx => idx !== -1);
+            if (!eligibleIndices.length) return null;
+            const bestIdx = eligibleIndices[0];
+            return {
+                ...sub,
+                plan_id: eligibleIndices.length === 1 ? ids[bestIdx] : JSON.stringify(eligibleIndices.map(i => ids[i])),
+                plan_label: eligibleIndices.length === 1 ? (labels[bestIdx] || ids[bestIdx]) : JSON.stringify(eligibleIndices.map(i => labels[i] || ids[i])),
+            };
+        };
+
         let subscription: any = null;
         const isSubActive = (sub: any) => {
             if (!sub || (!sub.plan_id && !sub.plan_label)) return false;
             const st = String(sub.status || sub.subscription_status || '').toLowerCase();
-            if (!['active', 'trial', 'authenticated', 'created', 'verified'].includes(st) && st !== '') return false;
+            if (!['active', 'trial', 'authenticated', 'created', 'verified', 'prepaid', 'captured', 'trialing'].includes(st) && st !== '') return false;
             return !sub.expires_at || new Date(sub.expires_at).getTime() > Date.now();
         };
 
         const targetUserId = ownerMember?.user_id || req.user.id;
         if (targetUserId) {
-            const { data: sub } = await supabase
-                .from('app_user_subscriptions')
-                .select('plan_id, plan_label, expires_at, status, subscription_status')
-                .eq('user_id', targetUserId)
-                .maybeSingle();
-            if (isSubActive(sub)) {
-                subscription = sub;
-            }
-        }
-
-        // Also fallback to organization plan if subscription in app_user_subscriptions is missing or expired
-        if (!isSubActive(subscription) && orgId) {
-            const { data: org } = await supabase
-                .from('organizations')
-                .select('plan_id, plan_status, is_active, subscription_tier, plan_end_date')
-                .eq('id', orgId)
-                .maybeSingle();
-            const orgNotExpired = !org?.plan_end_date || new Date(org.plan_end_date).getTime() > Date.now();
-            if (
-                org &&
-                org.subscription_tier !== 'free' &&
-                (org.plan_status === 'active' || org.plan_status === 'trial') &&
-                org.plan_id &&
-                org.plan_id !== 'free' &&
-                orgNotExpired
-            ) {
-                subscription = {
-                    plan_id: org.plan_id,
-                    plan_label: org.plan_id === 'enterprise' ? 'GAP Enterprise' : org.plan_id === 'pro' ? 'WA Pro' : org.plan_id === 'growth' ? 'WA Growth' : 'WA Starter',
-                    status: 'active',
-                    expires_at: org.plan_end_date || null
-                };
-            }
-        }
-
-        // Fallback to active Hub captured payment or admin/tester profile if app_user_subscriptions row is absent or expired
-        if (!isSubActive(subscription) && targetUserId) {
-            const [{ data: ownerProf }, { data: ownerPayments }] = await Promise.all([
+            const [{ data: sub }, { data: pricingRows }, { data: ownerProf }] = await Promise.all([
                 supabase
-                    .from('profiles')
-                    .select('is_admin, role, subscription')
-                    .eq('id', targetUserId)
+                    .from('app_user_subscriptions')
+                    .select('plan_id, plan_label, expires_at, status, subscription_status')
+                    .eq('user_id', targetUserId)
                     .maybeSingle(),
                 supabase
-                    .from('app_subscription_payments')
-                    .select('plan_id, plan_label, charged_at, created_at, raw, payment_status')
-                    .eq('user_id', targetUserId)
-                    .order('created_at', { ascending: false })
-                    .limit(5)
+                    .from('pricing_plans')
+                    .select('plan_name, plan_label')
+                    .eq('is_active', true),
+                supabase
+                    .from('profiles')
+                    .select('is_admin, role')
+                    .eq('id', targetUserId)
+                    .maybeSingle(),
             ]);
-
-            const nowMs = Date.now();
-            const activePayment = (ownerPayments || []).find((p: any) => {
-                if (p?.payment_status === 'failed' || p?.plan_id === 'free_trial') return false;
-                if (Array.isArray(p?.raw?.active_plans)) {
-                    const ap = p.raw.active_plans.find((item: any) => item?.expires_at && new Date(item.expires_at).getTime() > nowMs && item?.plan_id !== 'free_trial');
-                    if (ap) return true;
+            const pricingMap = new Map<string, string>();
+            for (const row of pricingRows || []) {
+                if (row.plan_name && row.plan_label) {
+                    pricingMap.set(String(row.plan_name).toLowerCase(), String(row.plan_label));
                 }
-                const ts = p?.charged_at || p?.created_at;
-                return ts ? new Date(ts).getTime() + 32 * 86400000 > nowMs : false;
-            });
+            }
+            const roleLower = String(ownerProf?.role || '').toLowerCase();
+            const isOwnerAdmin = Boolean(ownerProf?.is_admin) || roleLower === 'admin';
+            const isOwnerTester = !isOwnerAdmin && roleLower === 'tester';
 
-            if (activePayment) {
-                const activeItem = Array.isArray(activePayment?.raw?.active_plans)
-                    ? activePayment.raw.active_plans.find((item: any) => item?.expires_at && new Date(item.expires_at).getTime() > nowMs && item?.plan_id !== 'free_trial')
-                    : null;
-                const ts = activePayment.charged_at || activePayment.created_at;
+            if (isOwnerAdmin) {
                 subscription = {
-                    plan_id: activeItem?.plan_id || activePayment.plan_id,
-                    plan_label: activeItem?.plan_label || activePayment.plan_label,
+                    plan_id: 'gap_enterprice',
+                    plan_label: pricingMap.get('gap_enterprice') || pricingMap.get('gap_enterprise') || 'GAP Enterprise',
                     status: 'active',
-                    expires_at: activeItem?.expires_at || (ts ? new Date(new Date(ts).getTime() + 32 * 86400000).toISOString() : null)
+                    expires_at: null,
                 };
-            } else if (
-                ownerProf?.is_admin ||
-                ['admin', 'tester'].includes(String(ownerProf?.role || '').toLowerCase())
-            ) {
+            } else if (isOwnerTester) {
                 subscription = {
-                    plan_id: 'gap_enterprise',
-                    plan_label: 'GAP Enterprise',
+                    plan_id: 'gap_core',
+                    plan_label: pricingMap.get('gap_core') || 'GAP Core',
                     status: 'active',
-                    expires_at: null
+                    expires_at: null,
                 };
+            } else {
+                const filteredSub = filterWhatsAppSubscription(sub);
+                if (isSubActive(filteredSub)) {
+                    const pidLower = String(filteredSub.plan_id || '').trim().toLowerCase();
+                    const dynamicLabel = pricingMap.get(pidLower);
+                    subscription = dynamicLabel
+                        ? { ...filteredSub, plan_label: dynamicLabel }
+                        : filteredSub;
+                }
             }
         }
 
