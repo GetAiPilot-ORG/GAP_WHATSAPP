@@ -21,6 +21,55 @@ export interface AccountHealthSummary {
     last_updated: string;
 }
 
+export async function recordNumberQuality(accountId: string, meta: any, checkedAt = new Date()) {
+    if (!['GREEN', 'YELLOW', 'RED'].includes(meta?.quality_rating)) return;
+    const observedAt = checkedAt.toISOString();
+    const { data: previous, error: readError } = await supabase
+        .from('whatsapp_number_quality_history')
+        .select('observed_at, quality_rating, messaging_limit_tier')
+        .eq('wa_account_id', accountId)
+        .order('observed_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+    if (readError) throw readError;
+    const tier = meta.whatsapp_business_manager_messaging_limit ?? null;
+    if (previous && Date.parse(previous.observed_at) >= checkedAt.getTime()) return;
+    if (previous && previous.quality_rating === meta.quality_rating && previous.messaging_limit_tier === tier
+        && checkedAt.getTime() - Date.parse(previous.observed_at) < 60 * 60 * 1000) return;
+
+    const { error } = await supabase.from('whatsapp_number_quality_history').upsert({
+        wa_account_id: accountId,
+        observed_at: observedAt,
+        quality_rating: meta.quality_rating,
+        messaging_limit_tier: tier,
+    }, { onConflict: 'wa_account_id,observed_at', ignoreDuplicates: true });
+    if (error) throw error;
+}
+
+export async function sampleConnectedNumberQuality() {
+    const { decryptToken } = await import('../utils/crypto.js');
+    const { fetchMetaMessagingLimits } = await import('./meta.service.js');
+    const { data: accounts, error } = await supabase.from('w_wa_accounts')
+        .select('id, phone_number_id, access_token_encrypted')
+        .eq('status', 'connected')
+        .not('whatsapp_business_account_id', 'is', null)
+        .not('phone_number_id', 'is', null)
+        .not('access_token_encrypted', 'is', null);
+    if (error) throw error;
+
+    for (const account of accounts) {
+        try {
+            const meta = await fetchMetaMessagingLimits(account.phone_number_id, decryptToken(account.access_token_encrypted));
+            await recordNumberQuality(account.id, meta);
+        } catch (error) {
+            console.warn('[AccountHealth] Number quality sample unavailable:', account.id, (error as Error).message);
+        }
+    }
+    const { error: cleanupError } = await supabase.from('whatsapp_number_quality_history')
+        .delete().lt('observed_at', new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString());
+    if (cleanupError) throw cleanupError;
+}
+
 export class AccountHealthService {
     /**
      * Single Writer Authority for computing and persisting WhatsApp Account health.
@@ -28,7 +77,8 @@ export class AccountHealthService {
      */
     static async updateHealth(accountId: string, updates: Partial<{
         connection_status: AccountHealthState;
-        token_status: 'VALID' | 'EXPIRED' | 'MISSING' | 'INVALID';
+        status_override: 'connected' | 'pending' | 'failed' | 'disconnected';
+        token_status: 'VALID' | 'EXPIRED' | 'MISSING' | 'INVALID' | 'UNKNOWN';
         business_verification_status: 'VERIFIED' | 'ACTION_REQUIRED' | 'PENDING' | 'UNKNOWN';
         business_name: string | null;
         business_id: string | null;
@@ -70,14 +120,24 @@ export class AccountHealthService {
                 targetConnectionStatus = 'TOKEN_INVALID';
             }
 
+            const computedStatus = updates.status_override ?? (
+                targetConnectionStatus === 'DISCONNECTED'
+                    ? 'disconnected'
+                    : targetConnectionStatus === 'TOKEN_INVALID'
+                        ? 'failed'
+                        : targetConnectionStatus === 'WARNING' || targetConnectionStatus === 'VERIFICATION_PENDING'
+                            ? 'pending'
+                            : 'connected'
+            );
+
             const payload: any = {
                 connection_status: targetConnectionStatus,
-                status: targetConnectionStatus === 'DISCONNECTED' ? 'disconnected' : (targetConnectionStatus === 'TOKEN_INVALID' ? 'failed' : 'connected'),
+                status: computedStatus,
                 has_access_token: Boolean(current.access_token_encrypted),
                 health_version: nextVersion,
                 last_health_check_at: now,
                 last_sync_attempt_at: now,
-                last_sync_status: targetConnectionStatus === 'TOKEN_INVALID' ? 'FAILED' : 'SUCCESS',
+                last_sync_status: (targetConnectionStatus === 'TOKEN_INVALID' || targetConnectionStatus === 'DISCONNECTED' || targetConnectionStatus === 'WARNING') ? 'FAILED' : 'SUCCESS',
             };
 
             if (updates.token_status !== undefined) payload.token_status = updates.token_status;
@@ -139,23 +199,32 @@ export class AccountHealthService {
      */
     static buildHealthSummary(account: any): AccountHealthSummary {
         const hasToken = Boolean(account?.access_token_encrypted || account?.has_access_token);
+        const isMeta = Boolean(
+            account?.whatsapp_business_account_id ||
+            hasToken ||
+            account?.connection_type === 'meta_cloud_api'
+        );
         const rawStatus = String(account?.connection_status || account?.status || 'connected').toUpperCase();
 
         let connection: AccountHealthState = 'CONNECTED';
         if (rawStatus === 'DISCONNECTED' || account?.status === 'disconnected') {
             connection = 'DISCONNECTED';
         } else if (rawStatus === 'TOKEN_INVALID' || account?.status === 'failed') {
+            connection = isMeta ? 'TOKEN_INVALID' : 'DISCONNECTED';
+        } else if (!hasToken && isMeta) {
             connection = 'TOKEN_INVALID';
-        } else if (!hasToken && account?.connection_type !== 'qr_session') {
-            connection = 'TOKEN_INVALID';
-        } else if (rawStatus === 'CHECKING') {
+        } else if (rawStatus === 'CHECKING' || rawStatus === 'CONNECTING' || account?.status === 'connecting') {
             connection = 'CHECKING';
+        } else if (rawStatus === 'WARNING') {
+            connection = 'WARNING';
         } else if (rawStatus === 'VERIFICATION_PENDING' || account?.status === 'pending') {
             connection = 'VERIFICATION_PENDING';
         }
 
         const messagingStatus = (connection === 'CONNECTED' || connection === 'CHECKING') ? 'SEND_READY' : 'PAUSED';
-        const tokenStatus = hasToken ? (account?.token_status || (account?.access_token_encrypted ? 'VALID' : 'UNKNOWN')) : 'MISSING';
+        const tokenStatus = !isMeta
+            ? 'MISSING'
+            : (hasToken ? (account?.token_status || (account?.access_token_encrypted ? 'VALID' : 'UNKNOWN')) : 'MISSING');
         const verificationStatus = account?.business_verification_status || 'UNKNOWN';
         const qualityRating = account?.quality_rating || 'UNKNOWN';
 
@@ -178,7 +247,8 @@ export class AccountHealthService {
     static async backfillAllAccounts(): Promise<{ total: number; succeeded: number; failed: number }> {
         const { data: accounts, error } = await supabase
             .from('w_wa_accounts')
-            .select('*');
+            .select('*')
+            .neq('status', 'disconnected');
 
         if (error || !accounts) {
             console.error('[AccountHealthService] Failed to fetch accounts for backfill:', error);
@@ -212,7 +282,7 @@ export class AccountHealthService {
                     const webhookStatus = diag.webhook_subscription && !diag.webhook_subscription.error ? 'SUBSCRIBED' : 'NOT_SUBSCRIBED';
 
                     await this.updateHealth(account.id, {
-                        connection_status: tokenStatus === 'EXPIRED' ? 'TOKEN_INVALID' : 'CONNECTED',
+                        connection_status: tokenStatus === 'EXPIRED' ? 'TOKEN_INVALID' : (tokenStatus === 'MISSING' ? 'DISCONNECTED' : 'CONNECTED'),
                         token_status: tokenStatus as any,
                         business_verification_status: bizStatus as any,
                         business_name: diag.business_verification?.business_name || null,

@@ -3,6 +3,43 @@ import { supabase } from './config/supabase.js';
 import { processCampaign } from './services/broadcast.service.js';
 
 export function startCronJobs() {
+    // Periodic AI agent Google Calendar schedule sync to bot_agents DB (every 5 mins)
+    cron.schedule('*/5 * * * *', async () => {
+        try {
+            const { syncAllEnabledAgentCalendars } = await import('./services/agentCalendar.service.js');
+            const summary = await syncAllEnabledAgentCalendars();
+            if (summary.synced > 0 || summary.failed > 0) {
+                console.log(`[AgentCalendarSync] Cron completed: ${summary.synced} synced, ${summary.failed} failed, ${summary.skipped} skipped.`);
+            }
+        } catch (e) {
+            console.error('[AgentCalendarSync] Cron error:', e);
+        }
+    });
+
+    cron.schedule('17 * * * *', async () => {
+        try {
+            const { sampleConnectedNumberQuality } = await import('./services/accountHealth.service.js');
+            await sampleConnectedNumberQuality();
+        } catch (error) {
+            console.error('[AccountHealth] Number quality sampling failed:', error);
+        }
+    }, { noOverlap: true });
+
+    // Daily retention cleanup for Public API idempotency keys, request logs & webhook deliveries (03:23)
+    cron.schedule('23 3 * * *', async () => {
+        try {
+            const { cleanupPublicApiAndWebhookRetention } = await import('./services/clientWebhooks.service.js');
+            const summary = await cleanupPublicApiAndWebhookRetention();
+            if (summary.idempotencyDeleted || summary.apiLogsDeleted || summary.webhookDeliveriesDeleted) {
+                console.log(
+                    `[PublicAPI Retention] Pruned idempotency=${summary.idempotencyDeleted}, api_logs=${summary.apiLogsDeleted}, webhook_deliveries=${summary.webhookDeliveriesDeleted}`,
+                );
+            }
+        } catch (error) {
+            console.error('[PublicAPI Retention] Daily cleanup error:', error);
+        }
+    }, { noOverlap: true });
+
     if (process.env.BROADCAST_QUEUE_ENABLED === 'true') {
         console.log('[broadcast] Legacy campaign cron disabled; BullMQ owns scheduling and recovery');
         return;
@@ -19,27 +56,56 @@ export function startCronJobs() {
             if (error || !campaigns) return;
 
             for (const camp of campaigns) {
-                processCampaign(camp).catch(err => console.error('Cron processCampaign error:', err));
+                // Atomic claim: only the instance that successfully updates status executes the campaign
+                const { data: claimed, error: claimErr } = await supabase
+                    .from('w_campaigns')
+                    .update({
+                        status: 'processing',
+                        processing_started_at: new Date().toISOString(),
+                        last_progress_at: new Date().toISOString(),
+                    })
+                    .eq('id', camp.id)
+                    .eq('status', 'scheduled')
+                    .select()
+                    .maybeSingle();
+
+                if (!claimed || claimErr) continue;
+                processCampaign(claimed).catch(err => console.error('Cron processCampaign error:', err));
             }
         } catch (e) {
             console.error('Campaign cron error:', e);
         }
     });
 
-    // Also pick up any stuck "processing" campaigns periodically (every 5 mins)
+    // Pick up truly stuck "processing" campaigns periodically (no progress for at least 15 mins)
     cron.schedule('*/5 * * * *', async () => {
         try {
+            const staleThreshold = new Date(Date.now() - 15 * 60000).toISOString();
             const { data: stuckCampaigns, error } = await supabase
                 .from('w_campaigns')
                 .select('*')
                 .eq('status', 'processing')
-                // Wait at least 5 minutes before considering it stuck
-                .lte('created_at', new Date(Date.now() - 5 * 60000).toISOString());
+                .or(`last_progress_at.lte.${staleThreshold},and(last_progress_at.is.null,created_at.lte.${staleThreshold})`);
 
             if (error || !stuckCampaigns) return;
 
             for (const camp of stuckCampaigns) {
-                processCampaign(camp).catch(err => console.error('Stuck campaign recovery error:', err));
+                // Atomic claim recovery to prevent multiple backend instances from re-running simultaneously
+                const { data: claimed, error: claimErr } = await supabase
+                    .from('w_campaigns')
+                    .update({
+                        last_progress_at: new Date().toISOString(),
+                    })
+                    .eq('id', camp.id)
+                    .eq('status', 'processing')
+                    .or(`last_progress_at.lte.${staleThreshold},and(last_progress_at.is.null,created_at.lte.${staleThreshold})`)
+                    .select()
+                    .maybeSingle();
+
+                if (!claimed || claimErr) continue;
+
+                console.warn(`[broadcast-watchdog] Recovering stale campaign ${camp.id} (no progress for >15m)`);
+                processCampaign(claimed).catch(err => console.error('Stuck campaign recovery error:', err));
             }
         } catch (e) {
             console.error('Stuck campaign cron error:', e);
@@ -91,7 +157,7 @@ export function startCronJobs() {
                             : (diag.business_verification?.status ? 'ACTION_REQUIRED' : 'UNKNOWN');
 
                         await AccountHealthService.updateHealth(account.id, {
-                            connection_status: tokenStatus === 'EXPIRED' ? 'TOKEN_INVALID' : 'CONNECTED',
+                            connection_status: tokenStatus === 'EXPIRED' ? 'TOKEN_INVALID' : (tokenStatus === 'MISSING' ? 'DISCONNECTED' : 'CONNECTED'),
                             token_status: tokenStatus,
                             business_verification_status: bizStatus,
                             business_name: diag.business_verification?.business_name || null,

@@ -66,6 +66,9 @@ export async function handleGoogleOAuthCallback(code: string, organizationId: st
   const tokenData = await tokenRes.json();
   const accessToken = tokenData.access_token;
   const refreshToken = tokenData.refresh_token;
+  if (!refreshToken) {
+    throw new Error("Google did not grant ongoing calendar access. Reconnect Google and approve access.");
+  }
   const expiresIn = tokenData.expires_in || 3600;
 
   // 2. Fetch User Email for display
@@ -77,7 +80,7 @@ export async function handleGoogleOAuthCallback(code: string, organizationId: st
 
   // 3. Encrypt both tokens before storing
   const accessTokenEncrypted = encryptToken(accessToken);
-  const refreshTokenEncrypted = refreshToken ? encryptToken(refreshToken) : null;
+  const refreshTokenEncrypted = encryptToken(refreshToken);
   const tokenExpiry = new Date(Date.now() + (expiresIn - 120) * 1000).toISOString();
 
   // 4. Upsert connection record in Supabase
@@ -132,6 +135,7 @@ export async function getValidAccessToken(organizationId: string): Promise<strin
 
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
+    signal: AbortSignal.timeout(10000),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       client_id: GOOGLE_CLIENT_ID,
@@ -142,7 +146,26 @@ export async function getValidAccessToken(organizationId: string): Promise<strin
   });
 
   if (!res.ok) {
-    console.error("Failed to refresh Google access token:", await res.text());
+    const failure = await res.json().catch(() => null);
+    if (failure?.error === "invalid_grant") {
+      // A reconnect may have replaced the token while Google was responding.
+      const { data: invalidated, error } = await supabase
+        .from("w_integrations")
+        .update({
+          refresh_token_encrypted: null,
+          access_token_encrypted: null,
+          token_expiry: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", record.id)
+        .eq("refresh_token_encrypted", record.refresh_token_encrypted)
+        .select("id")
+        .maybeSingle();
+      if (error) throw error;
+      if (invalidated) console.warn("[GoogleCalendar] Reconnect required for workspace", organizationId);
+      return null;
+    }
+    console.error("[GoogleCalendar] Token refresh failed", { status: res.status });
     return null;
   }
 
@@ -161,7 +184,8 @@ export async function getValidAccessToken(organizationId: string): Promise<strin
       token_expiry: newExpiry,
       updated_at: new Date().toISOString(),
     })
-    .eq("id", record.id);
+    .eq("id", record.id)
+    .eq("refresh_token_encrypted", record.refresh_token_encrypted);
 
   return newAccessToken;
 }

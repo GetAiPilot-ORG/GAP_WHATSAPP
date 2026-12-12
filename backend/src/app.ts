@@ -22,6 +22,8 @@ import googleAuthRoutes from './routes/googleAuth.routes.js';
 import appointmentsRoutes from './routes/appointments.routes.js';
 import pushRoutes from './routes/push.routes.js';
 import ecosystemRoutes from './routes/ecosystem.routes.js';
+import apiKeysRoutes from './routes/apiKeys.routes.js';
+import publicV1Routes from './routes/publicV1.routes.js';
 import { maintenanceGuard } from './middleware/maintenance.middleware.js';
 
 dotenv.config({ path: "./.env" });
@@ -45,6 +47,7 @@ export const corsOrigins = [
     ...(publicBaseUrl ? [publicBaseUrl] : []),
     "https://w.getaipilot.in",
     "https://wb.getaipilot.in",
+    "https://getaipilot.online",
     "https://mail.getaipilot.in",
     ...extraCorsOrigins
 ];
@@ -52,6 +55,8 @@ export const corsOrigins = [
 export const corsAllowedHeaders = [
     "Content-Type",
     "Authorization",
+    "Idempotency-Key",
+    "X-Request-Id",
     "X-Auth-Portal",
     "X-N8N-Secret",
     "x-ecosystem-secret",
@@ -133,7 +138,24 @@ app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/integrations/google', googleAuthRoutes);
 app.use('/api/appointments', appointmentsRoutes);
 app.use('/api/push', pushRoutes);
+app.use('/api/developer', apiKeysRoutes);
+app.use('/api/v1', publicV1Routes);
 app.use('/api', ecosystemRoutes);
 app.use(webhookRoutes); // Root level /webhook
+
+// Standardized malformed-JSON error handler for /api/v1 (prevents leaking HTML stack traces)
+app.use((err: any, req: any, res: any, next: any) => {
+    if (err?.type === 'entity.parse.failed' && String(req?.originalUrl || '').startsWith('/api/v1')) {
+        return res.status(400).json({
+            error: {
+                code: 'INVALID_JSON',
+                message: 'Request body must be valid JSON.',
+                retryable: false,
+                request_id: req.requestId || null,
+            },
+        });
+    }
+    return next(err);
+});
 
 export default app;

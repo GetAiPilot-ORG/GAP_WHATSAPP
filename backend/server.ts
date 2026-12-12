@@ -2,6 +2,7 @@ import { createServer } from "http";
 import app from "./src/app.js";
 import { initSocket } from "./src/socket.js";
 import { startCronJobs } from "./src/cron.js";
+import { startClientWebhookRetryWorker } from "./src/services/clientWebhooks.service.js";
 import * as fs from "fs";
 
 const PORT = Number(process.env.PORT || 3001);
@@ -34,8 +35,9 @@ const httpServer = createServer(app);
 // 2. Init Socket.io
 initSocket(httpServer, corsOrigins, corsAllowedHeaders);
 
-// 3. Start Cron Jobs
+// 3. Start Cron Jobs & Outbound Client Webhook Retry Worker
 startCronJobs();
+startClientWebhookRetryWorker();
 
 // 4. Import Baileys Socket Handlers dynamically to avoid ESM hoisting before initSocket
 await import('./src/services/baileys.service.js');
@@ -57,27 +59,11 @@ httpServer.on('error', (err: any) => {
     process.exit(1);
 });
 
-// Global crash handlers
+// Global crash handlers (never wipe saved QR auth directories on transient 428/socket errors)
 process.on('uncaughtException', (err: any) => {
-    console.error('❌ Uncaught Exception:', err);
-    if (err.message && (err.message.includes('Connection Closed') || err.message.includes('Bad MAC'))) {
-        try {
-            if (fs.existsSync('baileys_auth_info')) {
-                fs.rmSync('baileys_auth_info', { recursive: true, force: true });
-                console.log("⚠️ Corrupted session cleared.");
-            }
-        } catch (e) { console.error("Cleanup failed:", e); }
-    }
+    console.error('❌ Uncaught Exception:', err?.message || err);
 });
 
-process.on('unhandledRejection', (reason: any, promise) => {
-    console.error('❌ Unhandled Rejection:', reason);
-    if (reason && (reason.output?.statusCode === 428 || reason.message?.includes('Connection Closed'))) {
-        try {
-            if (fs.existsSync('baileys_auth_info')) {
-                fs.rmSync('baileys_auth_info', { recursive: true, force: true });
-                console.log("⚠️ Corrupted session cleared.");
-            }
-        } catch (e) { console.error("Cleanup failed:", e); }
-    }
+process.on('unhandledRejection', (reason: any) => {
+    console.error('❌ Unhandled Rejection:', (reason as any)?.message || reason);
 });

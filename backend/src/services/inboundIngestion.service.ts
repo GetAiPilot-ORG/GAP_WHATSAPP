@@ -1,3 +1,4 @@
+import { agentButtonsEnabled, parseInteractiveReply } from "./agentButtons.js";
 import { supabase } from '../config/supabase.js';
 import { io } from '../socket.js';
 import { upsertContact } from './contacts.service.js';
@@ -7,8 +8,11 @@ import { performAutoAssignment } from './assignment.service.js';
 import { uploadMediaToStorage } from './broadcast.service.js';
 import { processFlowEngine } from './flows.service.js';
 import { getBotAgentReply } from './ai.service.js';
+import { setBotDebounce, clearBotDebounce, getBotLock, setBotLock, bumpBotTurn, isCurrentBotTurn } from './botDebounce.service.js';
 import { sendPushNotificationToOrg } from './push.service.js';
 import { sendOutboundMessage } from './outboundDispatch.service.js';
+import { isGroupOrChannelWaId, isNonIndividualThreadContact } from '../utils/format.js';
+import { dispatchClientWebhookEvent } from './clientWebhooks.service.js';
 
 export interface InboundMediaPayload {
   buffer?: Buffer;
@@ -60,9 +64,6 @@ export interface InboundIngestionResult {
   flowTriggered?: boolean;
   botReplied?: boolean;
 }
-
-const botDebounceMap = new Map<string, NodeJS.Timeout>();
-const botLockMap = new Map<string, Promise<void>>();
 
 /**
  * Deep Inbound Ingestion Module.
@@ -141,6 +142,20 @@ export async function ingestInboundMessage(
         wa_message_id: reaction.targetWaMessageId,
         reactions: nextReactions,
       });
+      dispatchClientWebhookEvent(
+        organizationId,
+        'message.reaction',
+        {
+          conversation_id: targetMessage.conversation_id,
+          message_id: targetMessage.id,
+          wa_message_id: reaction.targetWaMessageId,
+          wa_account_id: waAccountId || null,
+          emoji: reaction.emoji || null,
+          from: reaction.from || contactWaId,
+          reactions: nextReactions,
+        },
+        { waAccountId: waAccountId || null },
+      );
 
       return {
         status: 'reaction_applied',
@@ -173,9 +188,13 @@ export async function ingestInboundMessage(
       ? '[Document]'
       : 'Message');
 
+  const isNonIndividual =
+    isGroupOrChannelWaId(contactWaId) || isNonIndividualThreadContact(contact);
+
   const conv = await upsertConversation(organizationId, waAccountId || '', contact.id, {
     direction,
     preview: effectivePreview,
+    isNonIndividual,
   });
 
   // Check auto-assignment for new or unassigned conversations
@@ -282,11 +301,11 @@ export async function ingestInboundMessage(
     });
   }
 
-  // 8. Automation: Flow Engine & AI Bot Agent (Only for inbound)
+  // 8. Automation: Flow Engine & AI Bot Agent (Only for 1:1 inbound chats)
   let flowTriggered = false;
   let botReplied = false;
 
-  if (direction === 'inbound') {
+  if (direction === 'inbound' && !isNonIndividual) {
     const inboundText = text || caption || interactive?.title || interactive?.id || '';
 
     // Flow Engine Evaluation
@@ -294,7 +313,7 @@ export async function ingestInboundMessage(
       organizationId,
       contact.id,
       conv.id,
-      inboundText,
+      interactive?.id || inboundText,
       storedMessage?.id || null,
       waAccountId || null
     );
@@ -354,7 +373,11 @@ export async function ingestInboundMessage(
 
       // 8c. Outbound Media Nodes from Flow
       if (Array.isArray(flowResult.media) && flowResult.media.length > 0) {
-        for (const m of flowResult.media) {
+        const hasMediaInteractiveHeader = flowResult.interactive?.header?.type === 'image' || flowResult.interactive?.header?.type === 'video';
+        const mediaToSend = hasMediaInteractiveHeader
+          ? flowResult.media.filter((m: any) => !((m.type === 'image' || m.type === 'video') && m.buttonUrl))
+          : flowResult.media;
+        for (const m of mediaToSend) {
           try {
             await sendOutboundMessage({
               organizationId,
@@ -405,30 +428,34 @@ export async function ingestInboundMessage(
           }).catch(() => {});
         }
 
-        if (botDebounceMap.has(debounceKey)) {
-          clearTimeout(botDebounceMap.get(debounceKey)!);
-        }
+        clearBotDebounce(debounceKey);
+        const myTurn = bumpBotTurn(debounceKey);
 
-        botDebounceMap.set(
+        setBotDebounce(
           debounceKey,
           setTimeout(async () => {
-            botDebounceMap.delete(debounceKey);
+            clearBotDebounce(debounceKey);
+            if (!isCurrentBotTurn(debounceKey, myTurn)) return;
 
-            const prevPromise = botLockMap.get(debounceKey) || Promise.resolve();
+            const prevPromise = getBotLock(debounceKey);
             const nextPromise = prevPromise.then(async () => {
               try {
+                if (!isCurrentBotTurn(debounceKey, myTurn)) return;
                 const botResult = await getBotAgentReply({
                   organization_id: organizationId,
                   conversation_id: conv.id,
-                  text: inboundText,
+                  text: interactive?.id || inboundText,
                 });
+
+                if (!isCurrentBotTurn(debounceKey, myTurn)) return;
 
                 if (botResult?.reply) {
                   botReplied = true;
                   const isFallback = botResult.reply.startsWith('[FALLBACK]');
                   const cleanReply = botResult.reply.replace('[FALLBACK]', '').trim();
+                  const choices = !isFallback ? parseInteractiveReply(cleanReply) : null;
 
-                  if (isFallback) {
+                  if (isFallback && agentButtonsEnabled(botResult.agent)) {
                     await sendOutboundMessage({
                       organizationId,
                       to: contactWaId,
@@ -462,8 +489,9 @@ export async function ingestInboundMessage(
                       contactId: contact.id,
                       waAccountId,
                       phoneNumberId,
-                      type: 'text',
-                      text: cleanReply,
+                      type: choices ? 'interactive' : 'text',
+                      text: choices?.text || cleanReply,
+                      interactive: choices ? { type: choices.buttons[0]?.type === 'url' || choices.buttons[0]?.type === 'form' ? 'cta_url' : 'buttons', body: choices.text, buttons: choices.buttons, footer: choices.footer } : undefined,
                       senderType: 'ai_agent',
                       automationSource: 'ai_agent',
                       isBotReply: true,
@@ -479,9 +507,9 @@ export async function ingestInboundMessage(
               }
             });
 
-            botLockMap.set(debounceKey, nextPromise);
+            setBotLock(debounceKey, nextPromise);
             await nextPromise;
-          }, 500)
+          }, 1500)
         );
       }
     }

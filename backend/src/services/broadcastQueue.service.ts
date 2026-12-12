@@ -1,3 +1,4 @@
+import { assertWhatsAppSendingAllowed, WhatsAppOffboardedError } from './whatsappOffboarding.service.js';
 import { getBroadcastSendQueue, getBroadcastRedis } from '../config/broadcastQueue.js';
 import { supabase } from '../config/supabase.js';
 import { decryptToken } from '../utils/crypto.js';
@@ -81,19 +82,20 @@ export function renderRecipientPayload(campaign: any, contact: any, recipient: s
 }
 
 async function loadAudience(campaign: any) {
-    if (Array.isArray(campaign.csv_data)) return campaign.csv_data.slice(0, MAX_CAMPAIGN_RECIPIENTS + 1);
+    if (Array.isArray(campaign.csv_data)) return campaign.csv_data;
 
     const contacts: any[] = [];
-    for (let from = 0; from <= MAX_CAMPAIGN_RECIPIENTS; from += 1_000) {
+    for (let from = 0; ; from += 1_000) {
         let query = supabase
             .from('w_contacts')
             .select('id, name, custom_name, email, phone, wa_id, tags, custom_fields')
             .eq('organization_id', campaign.organization_id)
             .eq('contact_type', 'individual')
+            .order('id')
             .range(from, from + 999);
         const audienceType = campaign.audience_type || campaign.variable_mapping?._audience_type || 'all';
         if (audienceType === 'saved') query = query.not('saved_at', 'is', null);
-        if (audienceType === 'tag' && campaign.audience_tag) query = query.contains('tags', [campaign.audience_tag]);
+        else if (campaign.audience_tag) query = query.contains('tags', [campaign.audience_tag]);
         const { data, error } = await query;
         if (error) throw error;
         contacts.push(...(data || []));
@@ -108,12 +110,13 @@ export async function prepareCampaignForQueue(campaignId: string) {
     if (['cancelled', 'cancelling', 'completed'].includes(campaign.status)) return;
     if (campaign.schema_version >= 2 && ['queued', 'processing', 'paused'].includes(campaign.status)) return;
 
-    await supabase.from('w_campaigns').update({
+    const { data: preparing, error: preparingError } = await supabase.from('w_campaigns').update({
         status: 'preparing', schema_version: 2, queue_error: null, last_progress_at: new Date().toISOString(),
-    }).eq('id', campaign.id);
+    }).eq('id', campaign.id).not('status', 'in', '(cancelled,cancelling)').select('id').maybeSingle();
+    if (preparingError) throw preparingError;
+    if (!preparing) return;
 
     const audience = await loadAudience(campaign);
-    if (audience.length > MAX_CAMPAIGN_RECIPIENTS) throw new Error(`Campaign exceeds ${MAX_CAMPAIGN_RECIPIENTS} recipients`);
 
     const category = normalizeWhatsappBillingCategory(
         campaign.billing_category || campaign.variable_mapping?._template_category,
@@ -123,11 +126,16 @@ export async function prepareCampaignForQueue(campaignId: string) {
     const reservedPerRecipient = category === 'service' ? 0 : Number(rate.rate_paise || 0);
     const seen = new Set<string>();
     const rows: any[] = [];
+    const audienceLimit = campaign.variable_mapping?._meta_audience_limit;
 
     for (const contact of audience) {
         const recipient = derivePhoneForStorage(contact.phone || contact.wa_id);
         if (!recipient || seen.has(recipient)) continue;
         seen.add(recipient);
+        if (typeof audienceLimit === 'number' && seen.size > audienceLimit) {
+            throw new Error(`Campaign exceeds its Meta audience limit of ${audienceLimit} recipients`);
+        }
+        if (seen.size > MAX_CAMPAIGN_RECIPIENTS) throw new Error(`Campaign exceeds ${MAX_CAMPAIGN_RECIPIENTS} recipients`);
         const rendered = renderRecipientPayload(campaign, contact, recipient);
         rows.push({
             campaign_id: campaign.id,
@@ -177,7 +185,7 @@ export async function prepareCampaignForQueue(campaignId: string) {
         csv_data: null,
         results: null,
         last_progress_at: new Date().toISOString(),
-    }).eq('id', campaign.id);
+    }).eq('id', campaign.id).eq('status', 'preparing');
 
     await dispatchCampaignWindow(campaign.id);
 }
@@ -302,6 +310,11 @@ export async function sendQueuedRecipient(recipientId: string) {
     const { _preview_text: previewText, ...metaPayload } = recipient.rendered_payload || {};
     let response: Response;
     try {
+        await assertWhatsAppSendingAllowed(account.phone_number_id);
+        const { data: currentCampaign, error: campaignError } = await supabase.from('w_campaigns')
+            .select('status').eq('id', recipient.campaign_id).single();
+        if (campaignError) throw campaignError;
+        if (['cancelling', 'cancelled'].includes(currentCampaign.status)) throw new WhatsAppOffboardedError();
         response = await fetch(`https://graph.facebook.com/v21.0/${account.phone_number_id}/messages`, {
             method: 'POST',
             headers: {
@@ -311,6 +324,14 @@ export async function sendQueuedRecipient(recipientId: string) {
             body: JSON.stringify(metaPayload),
         });
     } catch (networkError: any) {
+        if (networkError instanceof WhatsAppOffboardedError) {
+            const { error: releaseError } = await supabase.rpc('release_broadcast_recipient', {
+                p_recipient_id: recipient.id,
+                p_status: 'cancelled',
+            });
+            if (releaseError) throw releaseError;
+            return;
+        }
         await supabase.rpc('retry_broadcast_recipient', {
             p_recipient_id: recipient.id,
             p_error_class: 'network',
@@ -441,12 +462,14 @@ export async function finalizeCampaignIfComplete(campaignId: string) {
 
 export async function cancelCampaignRecipients(campaignId: string) {
     while (true) {
-        const { data: rows } = await supabase.from('w_campaign_recipients')
+        const { data: rows, error } = await supabase.from('w_campaign_recipients')
             .select('id').eq('campaign_id', campaignId)
             .in('status', ['prepared', 'queued', 'retrying']).limit(PREPARE_BATCH_SIZE);
+        if (error) throw error;
         if (!rows?.length) break;
         for (const row of rows) {
-            await supabase.rpc('release_broadcast_recipient', { p_recipient_id: row.id, p_status: 'cancelled' });
+            const { error: releaseError } = await supabase.rpc('release_broadcast_recipient', { p_recipient_id: row.id, p_status: 'cancelled' });
+            if (releaseError) throw releaseError;
         }
     }
     await finalizeCampaignIfComplete(campaignId);

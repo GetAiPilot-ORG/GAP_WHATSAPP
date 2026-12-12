@@ -1,3 +1,4 @@
+import { assertWhatsAppSendingAllowed } from './whatsappOffboarding.service.js';
 import { supabase, MEDIA_BUCKET } from '../config/supabase.js';
 import { getOrganizationPlanLimits } from './billing.service.js';
 import { getActiveWhatsappRate, normalizeWhatsappBillingCategory } from './messages.service.js';
@@ -119,27 +120,40 @@ export function normalizeTemplateHeaderMedia(mapping: any, fallbackType?: string
 }
 
 export async function countBroadcastAudience(organizationId: string, audienceTag?: string | null, csvData?: any[] | null, audienceType?: string) {
+    const phones = new Set<string>();
+    const addPhones = (rows: any[]) => {
+        for (const row of rows) {
+            const phone = derivePhoneForStorage(row?.phone || row?.wa_id);
+            if (phone) phones.add(phone);
+        }
+    };
+
     if (Array.isArray(csvData)) {
-        return csvData.filter(row => row?.phone || row?.wa_id).length;
+        addPhones(csvData);
+        return phones.size;
     }
 
-    let query = supabase
-        .from('w_contacts')
-        .select('id', { count: 'exact', head: true })
-        .eq('organization_id', organizationId)
-        .eq('contact_type', 'individual');
+    const pageSize = 1_000;
+    for (let offset = 0; ; offset += pageSize) {
+        let query = supabase
+            .from('w_contacts')
+            .select('phone, wa_id')
+            .eq('organization_id', organizationId)
+            .eq('contact_type', 'individual')
+            .order('id')
+            .range(offset, offset + pageSize - 1);
 
-    if (audienceType === 'saved') {
-        query = query.not('saved_at', 'is', null);
-    } else if (audienceType === 'tag' && audienceTag) {
-        query = query.contains('tags', [audienceTag]);
-    } else if (audienceTag) {
-        query = query.contains('tags', [audienceTag]);
+        if (audienceType === 'saved') {
+            query = query.not('saved_at', 'is', null);
+        } else if (audienceTag) {
+            query = query.contains('tags', [audienceTag]);
+        }
+
+        const { data, error } = await query;
+        if (error) throw error;
+        addPhones(data);
+        if (data.length < pageSize) return phones.size;
     }
-
-    const { count, error } = await query;
-    if (error) throw error;
-    return Number(count || 0);
 }
 
 export async function getBroadcastCampaignsThisMonth(organizationId: string) {
@@ -270,7 +284,11 @@ export async function processCampaign(campaign: any) {
             }
         }
 
-        await supabase.from('w_campaigns').update({ status: 'processing' }).eq('id', campaign.id);
+        const { data: processing, error: processingError } = await supabase.from('w_campaigns')
+            .update({ status: 'processing' }).eq('id', campaign.id)
+            .not('status', 'in', '(cancelled,cancelling)').select('id').maybeSingle();
+        if (processingError) throw processingError;
+        if (!processing) return;
 
         const orgId = campaign.organization_id;
         const wa_account_id = campaign.wa_account_id;
@@ -321,6 +339,13 @@ export async function processCampaign(campaign: any) {
             uniqueContacts.push(contact);
         }
         contactsToProcess = uniqueContacts;
+        const audienceLimit = campaign.variable_mapping?._meta_audience_limit;
+        if (typeof audienceLimit === 'number' && contactsToProcess.length > audienceLimit) {
+            const message = `Campaign exceeds its Meta audience limit of ${audienceLimit} recipients`;
+            await supabase.from('w_campaigns').update({ status: 'failed', queue_error: message })
+                .eq('id', campaign.id).not('status', 'in', '(cancelled,cancelling)');
+            return;
+        }
 
         if (contactsToProcess.length === 0) {
             await supabase.from('w_campaigns').update({ status: 'completed', total_contacts: 0 }).eq('id', campaign.id);
@@ -342,22 +367,58 @@ export async function processCampaign(campaign: any) {
             })
             .eq('id', campaign.id);
 
-        let sent = 0;
-        let failed = 0;
+        // ── Checkpoint & Idempotency: Query already dispatched recipients for THIS campaign ──
+        const { data: existingMessages } = await supabase
+            .from('w_messages')
+            .select('metadata')
+            .eq('organization_id', orgId)
+            .contains('metadata', { campaign_id: campaign.id });
+
+        const alreadySentPhones = new Set<string>();
+        if (existingMessages && existingMessages.length > 0) {
+            for (const msg of existingMessages) {
+                const recip = msg.metadata?.recipient || msg.metadata?.raw_recipient;
+                if (recip) {
+                    const norm = derivePhoneForStorage(recip);
+                    if (norm) alreadySentPhones.add(norm);
+                }
+            }
+        }
+
+        // Restore previous results if recovering an ongoing campaign
+        const previousResults = Array.isArray(freshCampaign?.results) ? [...freshCampaign.results] : [];
+        const results = [...previousResults];
+        let sent = results.filter(r => r.status === 'sent').length;
+        let failed = results.filter(r => r.status === 'failed').length;
         let processed = 0;
         let isCancelled = false;
-        const results = [];
+
+        // Immediately write initial progress heartbeat
+        await supabase.from('w_campaigns').update({
+            last_progress_at: new Date().toISOString(),
+            processing_started_at: freshCampaign?.processing_started_at || new Date().toISOString(),
+        }).eq('id', campaign.id);
 
         for (const contact of contactsToProcess) {
             processed++;
-            if (processed % 10 === 0) {
+            if (processed % 10 === 0 || processed === 1) {
                 const { data: checkCamp } = await supabase.from('w_campaigns').select('status').eq('id', campaign.id).maybeSingle();
-                if (checkCamp && (checkCamp.status === 'cancelled' || checkCamp.status === 'paused')) {
+                if (checkCamp && (['cancelled', 'cancelling', 'paused'].includes(checkCamp.status))) {
                     isCancelled = true;
                     console.log(`[processCampaign] Campaign ${campaign.id} was cancelled/paused. Stopping.`);
                     break;
                 }
             }
+
+            // Write periodic heartbeat every 5 contacts so watchdog knows progress is healthy
+            if (processed % 5 === 0) {
+                await supabase.from('w_campaigns').update({
+                    last_progress_at: new Date().toISOString(),
+                    sent_count: sent,
+                    failed_count: failed,
+                }).eq('id', campaign.id);
+            }
+
             const rawRecipient = contact.phone || contact.wa_id;
             const recipient = normalizeBroadcastRecipient(rawRecipient);
             if (!recipient) {
@@ -368,6 +429,12 @@ export async function processCampaign(campaign: any) {
                     status: 'failed',
                     error: 'Invalid or missing phone number. Use international format, for example 919876543210.'
                 });
+                continue;
+            }
+
+            // ZERO-TOLERANCE IDEMPOTENCY: Skip if recipient already dispatched for this campaign
+            if (alreadySentPhones.has(recipient)) {
+                console.log(`[processCampaign] Skipping already-sent recipient ${recipient} for campaign ${campaign.id}`);
                 continue;
             }
 
@@ -471,6 +538,7 @@ export async function processCampaign(campaign: any) {
                     components_count: components.length,
                 });
 
+                await assertWhatsAppSendingAllowed(phone_number_id);
                 const response = await fetch(`https://graph.facebook.com/v21.0/${phone_number_id}/messages`, {
                     method: 'POST',
                     headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -481,6 +549,7 @@ export async function processCampaign(campaign: any) {
 
                 if (response.ok) {
                     sent++;
+                    alreadySentPhones.add(recipient);
                     const wa_message_id = data.messages?.[0]?.id;
                     const realWaId = data.contacts?.[0]?.wa_id || recipient;
                     results.push({
@@ -633,8 +702,10 @@ export async function processCampaign(campaign: any) {
             total_contacts: contactsToProcess.length,
             sent_count: sent,
             failed_count: failed,
-            results: results
-        }).eq('id', campaign.id);
+            results: results,
+            completed_at: isCancelled ? null : new Date().toISOString(),
+            last_progress_at: new Date().toISOString(),
+        }).eq('id', campaign.id).not('status', 'in', '(cancelled,cancelling)');
 
         await supabase.from('w_campaigns').update({
             actual_cost_paise: sent * Number(campaignRate.rate_paise || 0),
@@ -671,7 +742,7 @@ export async function processCampaign(campaign: any) {
 
     } catch (err) {
         console.error('Error processing campaign:', campaign.id, err);
-        await supabase.from('w_campaigns').update({ status: 'failed' }).eq('id', campaign.id);
+        await supabase.from('w_campaigns').update({ status: 'failed' }).eq('id', campaign.id).not('status', 'in', '(cancelled,cancelling)');
         
         try {
             const { sendTransactionalEmail } = await import('./supermailbox.service.js');

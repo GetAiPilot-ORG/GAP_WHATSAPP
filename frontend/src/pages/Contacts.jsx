@@ -97,7 +97,7 @@ const FIELD_GROUPS = [
 const FIELD_PRESETS = FIELD_GROUPS.flatMap(group => group.fields)
 const FIELD_PRESET_BY_KEY = FIELD_PRESETS.reduce((acc, field) => ({ ...acc, [field.key]: field }), {})
 
-const HIDDEN_CUSTOM_FIELDS = new Set(['profile_photo_url', 'profile_photo_checked_at'])
+const HIDDEN_CUSTOM_FIELDS = new Set(['profile_photo_url', 'profile_photo_checked_at', 'lid'])
 const IGNORED_IMPORT_COLUMNS = new Set(['sr no', 'sr. no', 's.no', 's no', 'serial no', 'serial number', 'no', '#'])
 
 const emptyDraft = {
@@ -861,7 +861,7 @@ export default function Contacts() {
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between relative">
                     <div className="flex items-start justify-between w-full lg:w-auto z-10 relative">
                         <div>
-                            <div className="flex items-center gap-2"><h1 className="text-2xl font-bold text-gray-950 flex items-center gap-2">Contacts</h1><InfoHelp text="Manage customer audience phone numbers, custom data fields, and WhatsApp segmentation tags." /></div>
+                            <div className="flex items-center gap-2"><h1 className="text-2xl font-bold text-gray-950 flex items-center gap-2">Contacts</h1><InfoHelp tutorial="contacts" text="Manage customer audience phone numbers, custom data fields, and WhatsApp segmentation tags." /></div>
                             <p className="mt-0.5 sm:mt-1 text-xs sm:text-sm text-gray-500">Manage customer profiles, account ownership, and tags.</p>
                         </div>
                     </div>

@@ -8,6 +8,7 @@ import {
     derivePhoneForStorage
 } from '../utils/format.js';
 import { syncWhatsAppContactToEcosystemSoon } from '../services/ecosystemSync.service.js';
+import { dispatchClientWebhookEvent } from '../services/clientWebhooks.service.js';
 
 const CONTACT_SELECT = 'id, name, custom_name, phone, wa_id, wa_key, wa_account_id, organization_id, tags, custom_fields, created_at, last_active, contact_type, saved_at, saved_by_user_id, save_source, canonical_contact_id, ecosystem_synced_at, ecosystem_sync_source, ecosystem_sync_status';
 const ADMIN_ROLES = new Set(['admin', 'owner']);
@@ -44,40 +45,60 @@ export async function getContacts(req: any, res: Response) {
     }
 
     try {
-        let query = supabase
-            .from('w_contacts')
-            .select(CONTACT_SELECT)
-            .eq('organization_id', organization_id)
-            .order('created_at', { ascending: false });
+        const allContacts: any[] = [];
+        const CHUNK_SIZE = 1000;
+        let from = 0;
 
-        if (!includeGroups) {
-            query = query.or('contact_type.eq.individual,contact_type.is.null');
+        while (true) {
+            let query = supabase
+                .from('w_contacts')
+                .select(CONTACT_SELECT)
+                .eq('organization_id', organization_id)
+                .order('created_at', { ascending: false })
+                .range(from, from + CHUNK_SIZE - 1);
+
+            if (!includeGroups) {
+                query = query.or('contact_type.eq.individual,contact_type.is.null');
+            }
+
+            if (!includeUnsaved) {
+                query = query.not('saved_at', 'is', null);
+            }
+
+            const { data, error } = await query;
+            if (error) throw error;
+            if (!data || data.length === 0) break;
+            allContacts.push(...data);
+            if (data.length < CHUNK_SIZE) break;
+            from += CHUNK_SIZE;
         }
-
-        if (!includeUnsaved) {
-            query = query.not('saved_at', 'is', null);
-        }
-
-        let { data, error } = await query;
-        if (error) throw error;
 
         // Fetch broadcast message counts grouped by contact_id
-        const { data: broadcastMessages, error: broadcastErr } = await supabase
-            .from('w_messages')
-            .select('contact_id')
-            .eq('organization_id', organization_id)
-            .eq('automation_source', 'broadcast');
-
         const broadcastCounts: Record<string, number> = {};
-        if (!broadcastErr && broadcastMessages) {
-            for (const msg of broadcastMessages) {
-                if (msg.contact_id) {
-                    broadcastCounts[msg.contact_id] = (broadcastCounts[msg.contact_id] || 0) + 1;
+        try {
+            let bFrom = 0;
+            while (true) {
+                const { data: broadcastMessages, error: broadcastErr } = await supabase
+                    .from('w_messages')
+                    .select('contact_id')
+                    .eq('organization_id', organization_id)
+                    .eq('automation_source', 'broadcast')
+                    .range(bFrom, bFrom + CHUNK_SIZE - 1);
+
+                if (broadcastErr || !broadcastMessages || broadcastMessages.length === 0) break;
+                for (const msg of broadcastMessages) {
+                    if (msg.contact_id) {
+                        broadcastCounts[msg.contact_id] = (broadcastCounts[msg.contact_id] || 0) + 1;
+                    }
                 }
+                if (broadcastMessages.length < CHUNK_SIZE) break;
+                bFrom += CHUNK_SIZE;
             }
+        } catch (bErr) {
+            console.warn('Could not fetch broadcast message counts:', bErr);
         }
 
-        const rows = (data || []).map((c: any) => {
+        const rows = allContacts.map((c: any) => {
             const next = { ...c };
             next.broadcast_count = broadcastCounts[c.id] || 0;
             const phone = String(next.phone || '').trim();
@@ -193,6 +214,24 @@ export async function createContact(req: any, res: Response) {
 
         try { getIO().emit('contact_updated', { contact: data }); } catch(e) {}
         syncWhatsAppContactToEcosystemSoon(data);
+        dispatchClientWebhookEvent(
+            organization_id,
+            'contact.updated',
+            {
+                action: 'created',
+                contact: {
+                    id: data.id,
+                    name: data.name,
+                    custom_name: data.custom_name,
+                    phone: data.phone,
+                    wa_id: data.wa_id,
+                    wa_account_id: data.wa_account_id,
+                    tags: data.tags || [],
+                    custom_fields: data.custom_fields || {},
+                },
+            },
+            { waAccountId: data.wa_account_id || null },
+        );
         res.status(201).json(data);
     } catch (err: any) {
         console.error('Error creating contact:', err);
@@ -373,7 +412,7 @@ export async function updateContact(req: any, res: Response) {
                     .filter(([key]) => Boolean(key)))
                 : {};
             const currentFields = existing.custom_fields && typeof existing.custom_fields === 'object' ? existing.custom_fields : {};
-            const protectedFields = ['profile_photo_url', 'profile_photo_checked_at'].reduce((acc: any, key) => {
+            const protectedFields = ['profile_photo_url', 'profile_photo_checked_at', 'lid'].reduce((acc: any, key) => {
                 if (currentFields[key]) acc[key] = currentFields[key];
                 return acc;
             }, {});
@@ -401,6 +440,24 @@ export async function updateContact(req: any, res: Response) {
 
         try { getIO().emit('contact_updated', { contact: updated }); } catch(e) {}
         syncWhatsAppContactToEcosystemSoon(updated);
+        dispatchClientWebhookEvent(
+            organization_id,
+            'contact.updated',
+            {
+                action: 'updated',
+                contact: {
+                    id: updated.id,
+                    name: updated.name,
+                    custom_name: updated.custom_name,
+                    phone: updated.phone,
+                    wa_id: updated.wa_id,
+                    wa_account_id: updated.wa_account_id,
+                    tags: updated.tags || [],
+                    custom_fields: updated.custom_fields || {},
+                },
+            },
+            { waAccountId: updated.wa_account_id || null },
+        );
         res.json(updated);
     } catch (err: any) {
         console.error('Error updating contact:', err);
@@ -438,6 +495,24 @@ export async function saveContact(req: any, res: Response) {
 
         try { getIO().emit('contact_updated', { contact: updated }); } catch(e) {}
         syncWhatsAppContactToEcosystemSoon(updated);
+        dispatchClientWebhookEvent(
+            organization_id,
+            'contact.updated',
+            {
+                action: 'updated',
+                contact: {
+                    id: updated.id,
+                    name: updated.name,
+                    custom_name: updated.custom_name,
+                    phone: updated.phone,
+                    wa_id: updated.wa_id,
+                    wa_account_id: updated.wa_account_id,
+                    tags: updated.tags || [],
+                    custom_fields: updated.custom_fields || {},
+                },
+            },
+            { waAccountId: updated.wa_account_id || null },
+        );
         res.json(updated);
     } catch (err: any) {
         console.error('Error saving contact:', err);

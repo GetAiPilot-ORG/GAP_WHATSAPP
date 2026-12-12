@@ -1,3 +1,4 @@
+import { agentButtonsEnabled, extractInteractiveReply, extractPlainTextFromStructuredReply } from "../services/agentButtons.js";
 import { Response } from 'express';
 import crypto from "crypto";
 import * as fs from "fs";
@@ -6,12 +7,15 @@ import { io } from '../socket.js';
 import { performAutoAssignment } from '../services/assignment.service.js';
 
 import { storeMessage, upsertConversation, refundWhatsappMessage } from '../services/messages.service.js';
+import { dispatchClientWebhookEvent } from '../services/clientWebhooks.service.js';
 import { sendTextMessage, applyReactionUpdate, downloadMetaMedia, sendInteractiveButtons, sendFlowMediaMessageMeta, sendInteractiveList, sendTypingIndicator } from '../services/messages.sender.js';
 import { processFlowEngine } from '../services/flows.service.js';
 import { upsertContact } from '../services/contacts.service.js';
 import { getBotAgentReply } from '../services/ai.service.js';
+import { setBotDebounce, clearBotDebounce, getBotLock, setBotLock, bumpBotTurn, isCurrentBotTurn } from '../services/botDebounce.service.js';
 import { normalizeMetaTemplateStatus, upsertLocalTemplateSubmission } from './whatsapp.controller.js';
 import { encryptToken } from '../utils/crypto.js';
+import { isGroupOrChannelWaId, isNonIndividualThreadContact } from '../utils/format.js';
 import { uploadMediaToStorage } from '../services/broadcast.service.js';
 import { transcribeAudioBuffer } from '../services/voice.service.js';
 
@@ -20,8 +24,15 @@ const APP_SECRET = process.env.META_APP_SECRET;
 const ACCESS_TOKEN = process.env.WA_ACCESS_TOKEN;
 const WEBHOOK_DEBUG = String(process.env.WEBHOOK_DEBUG || "true").toLowerCase() !== "false";
 
-const botDebounceMap = new Map<string, NodeJS.Timeout>();
-const botLockMap = new Map<string, Promise<void>>();
+const processedWebhookMessages = new Map<string, number>();
+
+// Periodic cleanup of deduplication cache (keep IDs for 15 minutes)
+setInterval(() => {
+  const cutoff = Date.now() - 15 * 60 * 1000;
+  for (const [id, ts] of processedWebhookMessages.entries()) {
+    if (ts < cutoff) processedWebhookMessages.delete(id);
+  }
+}, 5 * 60 * 1000).unref();
 
 function botDebugLog(text: string) {
   try {
@@ -86,28 +97,55 @@ export function queueBotAgentReply(params: {
     textPreview: text.slice(0, 120),
   });
 
-  const debounceKey = conv.id;
-  if (botDebounceMap.has(debounceKey)) {
-    clearTimeout(botDebounceMap.get(debounceKey)!);
+  if (isNonIndividualThreadContact(contact) || isGroupOrChannelWaId(from)) {
+    webhookLog("bot_agent.process.skipped_non_individual", {
+      requestId,
+      conversation_id: conv?.id || null,
+      from: from || null,
+    });
+    return;
   }
 
-  botDebounceMap.set(
+  const debounceKey = conv.id;
+  clearBotDebounce(debounceKey);
+  const myTurn = bumpBotTurn(debounceKey);
+
+  setBotDebounce(
     debounceKey,
     setTimeout(async () => {
-      botDebounceMap.delete(debounceKey);
+      clearBotDebounce(debounceKey);
+      if (!isCurrentBotTurn(debounceKey, myTurn)) return;
 
       // Ensure sequential processing per conversation
-      const previousPromise = botLockMap.get(conv.id) || Promise.resolve();
+      const previousPromise = getBotLock(conv.id);
       const currentPromise = previousPromise.then(async () => {
         try {
+          if (!isCurrentBotTurn(debounceKey, myTurn)) {
+            webhookLog("bot_agent.process.superseded_before_llm", {
+              requestId,
+              conversation_id: conv.id,
+              turn: myTurn,
+            });
+            return;
+          }
           if (phone_number_id && wa_message_id) {
             sendTypingIndicator({ phone_number_id, message_id: wa_message_id, to: from }).catch(() => {});
           }
           const botResult = await getBotAgentReply({
             organization_id,
             conversation_id: conv.id,
-            text, // This will be the text of the LAST message sent within the 5 seconds
+            text, // Use the latest message in the debounce window.
           });
+
+          if (!isCurrentBotTurn(debounceKey, myTurn)) {
+            webhookLog("bot_agent.reply.superseded_after_llm", {
+              requestId,
+              conversation_id: conv.id,
+              turn: myTurn,
+              agentId: botResult?.agent?.id || null,
+            });
+            return;
+          }
 
           webhookLog("bot_agent.process.done", {
             requestId,
@@ -123,20 +161,31 @@ export function queueBotAgentReply(params: {
             const isFallback = botResult.reply.startsWith("[FALLBACK]");
             const cleanReply = botResult.reply.replace("[FALLBACK]", "").trim();
 
-            if (isFallback) {
+            if (isFallback && agentButtonsEnabled(botResult.agent)) {
               console.log(`🤖 Bot "${botResult.agent?.name}" sending fallback interactive buttons`);
               const buttonBody =
                 cleanReply ||
                 'I couldn\'t find an answer to your question. Please reply with "human" or click the button below to connect with a support agent.';
               const fallbackButtons = [{ id: "talk_to_agent", text: "Talk to Agent" }];
 
-              const sendResult = await sendInteractiveButtons(
-                from,
-                buttonBody,
-                fallbackButtons,
-                "Choose an option",
-                phone_number_id
-              );
+              let sendResult: any = null;
+              let isInteractiveSent = false;
+              try {
+                sendResult = await sendInteractiveButtons(
+                  from,
+                  buttonBody,
+                  fallbackButtons,
+                  "Choose an option",
+                  phone_number_id
+                );
+                isInteractiveSent = Boolean(sendResult?.messages?.[0]?.id);
+              } catch (fallbackInteractiveErr: any) {
+                console.warn(
+                  `[Bot Agent] Fallback interactive buttons send failed (${fallbackInteractiveErr?.message || fallbackInteractiveErr}). Falling back to text.`
+                );
+                sendResult = await sendTextMessage(from, buttonBody, phone_number_id);
+              }
+
               botWaMessageId = sendResult?.messages?.[0]?.id || null;
 
               storedBotReply = await storeMessage({
@@ -145,8 +194,8 @@ export function queueBotAgentReply(params: {
                 conversation_id: conv.id,
                 wa_message_id: botWaMessageId,
                 direction: "outbound",
-                type: "interactive",
-                content: {
+                type: isInteractiveSent ? "interactive" : "text",
+                content: isInteractiveSent ? {
                   text: buttonBody,
                   interactive: {
                     type: "button",
@@ -154,6 +203,10 @@ export function queueBotAgentReply(params: {
                     buttons: fallbackButtons,
                   },
                   is_bot_reply: true,
+                  bot_agent_id: botResult.agent?.id,
+                  bot_agent_name: botResult.agent?.name,
+                } : {
+                  text: buttonBody,
                   bot_agent_id: botResult.agent?.id,
                   bot_agent_name: botResult.agent?.name,
                 },
@@ -175,39 +228,63 @@ export function queueBotAgentReply(params: {
                 wa_message_id: botWaMessageId,
                 created_at: storedBotReply?.created_at || new Date().toISOString(),
                 connectedAccount: metadata?.display_phone_number,
-                type: "interactive",
-                content: {
+                type: isInteractiveSent ? "interactive" : "text",
+                content: isInteractiveSent ? {
                   text: buttonBody,
                   interactive: {
                     type: "button",
                     body: buttonBody,
                     buttons: fallbackButtons,
                   },
+                } : {
+                  text: buttonBody,
                 },
                 is_bot_reply: true,
               });
             } else {
               let isJsonButtons = false;
               let parsedInteractive: any = null;
+              let separatePreambleToSend = "";
+              let extractedFullText = "";
               botDebugLog(`Raw reply from agent: ${botResult.reply}`);
               try {
-                const trimmedReply = botResult.reply.trim();
-                const firstBrace = trimmedReply.indexOf("{");
-                const lastBrace = trimmedReply.lastIndexOf("}");
-                botDebugLog(`Brace indices: ${firstBrace}, ${lastBrace}`);
-                if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-                  const jsonCandidate = trimmedReply.substring(firstBrace, lastBrace + 1);
-                  botDebugLog(`JSON Candidate: ${jsonCandidate}`);
-                  const parsed = JSON.parse(jsonCandidate);
-                  if (
-                    parsed &&
-                    typeof parsed === "object" &&
-                    typeof parsed.text === "string" &&
-                    Array.isArray(parsed.buttons)
-                  ) {
-                    parsedInteractive = parsed;
-                    isJsonButtons = true;
-                    botDebugLog(`Successfully parsed JSON buttons payload`);
+                const extracted = extractInteractiveReply(botResult.reply);
+                if (extracted) {
+                  extractedFullText = extracted.fullText;
+                  // Preserve any prose written before/after the JSON block:
+                  // - If the combined text fits within Meta's 1024-char button body limit, include it directly in the button body.
+                  // - If the combined text exceeds 1024 chars and there is a preamble, send the preamble first as plain text so nothing is lost.
+                  if (extracted.fullText.length <= 1024) {
+                    parsedInteractive = {
+                      text: extracted.fullText,
+                      buttons: extracted.buttons,
+                      footer: extracted.footer,
+                    };
+                  } else if (extracted.preambleText && extracted.jsonText.length <= 1024) {
+                    separatePreambleToSend = extracted.preambleText;
+                    const suffixBody = extracted.postambleText &&
+                      `${extracted.jsonText}\n\n${extracted.postambleText}`.length <= 1024
+                      ? `${extracted.jsonText}\n\n${extracted.postambleText}`
+                      : extracted.jsonText;
+                    parsedInteractive = {
+                      text: suffixBody,
+                      buttons: extracted.buttons,
+                      footer: extracted.footer,
+                    };
+                  } else {
+                    parsedInteractive = {
+                      text: extracted.fullText,
+                      buttons: extracted.buttons,
+                      footer: extracted.footer,
+                    };
+                  }
+                  isJsonButtons = true;
+                  botDebugLog(`Successfully parsed JSON buttons payload (fullTextLen=${extracted.fullText.length}, separatePreamble=${Boolean(separatePreambleToSend)})`);
+                } else {
+                  const fallbackStructuredText = extractPlainTextFromStructuredReply(cleanReply);
+                  if (fallbackStructuredText) {
+                    extractedFullText = fallbackStructuredText;
+                    botDebugLog(`Structured JSON buttons failed validation; extracted clean plain text fallback (len=${fallbackStructuredText.length})`);
                   }
                 }
               } catch (err: any) {
@@ -220,12 +297,21 @@ export function queueBotAgentReply(params: {
               let interactiveType: "button" | "cta_url" = "button";
 
               if (isJsonButtons && parsedInteractive) {
-                const buttons = parsedInteractive.buttons;
-                if (buttons.length < 1) {
+                // Meta WhatsApp strictly requires interactive body text <= 1024 chars
+                if (!parsedInteractive.text || typeof parsedInteractive.text !== "string" || parsedInteractive.text.trim().length > 1024) {
+                  botDebugLog(`Interactive body text missing or exceeds 1024 chars (length: ${parsedInteractive.text?.length}). Invalidating interactive payload to use plain text fallback.`);
                   isValid = false;
-                } else {
+                }
+
+                const buttons = parsedInteractive.buttons;
+                if (!Array.isArray(buttons) || buttons.length < 1) {
+                  isValid = false;
+                } else if (isValid) {
                   const rawButtonsSlice = buttons.slice(0, 3);
-                  for (const btn of rawButtonsSlice) {
+                  const seenButtonTitles = new Set<string>();
+
+                  for (let i = 0; i < rawButtonsSlice.length; i++) {
+                    const btn = rawButtonsSlice[i];
                     if (!btn || typeof btn !== "object" || !btn.text || typeof btn.text !== "string") {
                       isValid = false;
                       break;
@@ -246,11 +332,22 @@ export function queueBotAgentReply(params: {
                       break;
                     }
 
-                    const sanitizedText = btn.text.trim().substring(0, 20);
+                    let sanitizedText = btn.text.trim().substring(0, 20);
                     if (!sanitizedText) {
                       isValid = false;
                       break;
                     }
+
+                    // Deduplicate button titles: Meta rejects interactive messages if any buttons have duplicate titles
+                    const lowerText = sanitizedText.toLowerCase();
+                    if (seenButtonTitles.has(lowerText)) {
+                      const suffix = ` (${i + 1})`;
+                      sanitizedText = (sanitizedText.substring(0, 20 - suffix.length) + suffix).trim();
+                      if (seenButtonTitles.has(sanitizedText.toLowerCase())) {
+                        sanitizedText = `Option ${i + 1}`;
+                      }
+                    }
+                    seenButtonTitles.add(sanitizedText.toLowerCase());
 
                     const rawId = btn.id || btn.text;
                     const sanitizedId = String(rawId).trim().substring(0, 256);
@@ -284,18 +381,69 @@ export function queueBotAgentReply(params: {
 
               if (isJsonButtons && isValid && validatedButtons.length > 0) {
                 botDebugLog(`Sending dynamic AI-generated buttons for bot "${botResult.agent?.name}"`);
+                if (separatePreambleToSend) {
+                  const preambleSendRes = await sendTextMessage(from, separatePreambleToSend, phone_number_id);
+                  const preambleWaId = preambleSendRes?.messages?.[0]?.id || null;
+                  const storedPreamble = await storeMessage({
+                    organization_id,
+                    contact_id: contact.id,
+                    conversation_id: conv.id,
+                    wa_message_id: preambleWaId,
+                    direction: "outbound",
+                    type: "text",
+                    content: {
+                      text: separatePreambleToSend,
+                      bot_agent_id: botResult.agent?.id,
+                      bot_agent_name: botResult.agent?.name,
+                    },
+                    status: "sent",
+                    is_bot_reply: true,
+                    bot_agent_id: botResult.agent?.id || null,
+                    sender_type: "ai_agent",
+                    automation_source: "ai_agent",
+                  } as any);
+                  io.to(`org:${organization_id}`).emit("new_message", {
+                    organization_id,
+                    from: metadata?.display_phone_number || phone_number_id,
+                    phone: from,
+                    text: separatePreambleToSend,
+                    sender: "agent",
+                    conversation_id: conv.id,
+                    contact_id: contact.id,
+                    message_id: storedPreamble?.id || null,
+                    wa_message_id: preambleWaId,
+                    created_at: storedPreamble?.created_at || new Date().toISOString(),
+                    connectedAccount: metadata?.display_phone_number,
+                    type: "text",
+                    is_bot_reply: true,
+                  });
+                }
+
                 const buttonBody = parsedInteractive.text;
                 const footer = parsedInteractive.footer || "";
-                previewText = buttonBody;
+                previewText = separatePreambleToSend || buttonBody;
 
-                const sendResult = await sendInteractiveButtons(
-                  from,
-                  buttonBody,
-                  validatedButtons,
-                  footer,
-                  phone_number_id
-                );
-                botWaMessageId = sendResult?.messages?.[0]?.id || null;
+                let sendResult: any = null;
+                let isDynamicInteractiveSent = false;
+
+                try {
+                  sendResult = await sendInteractiveButtons(
+                    from,
+                    buttonBody,
+                    validatedButtons,
+                    footer,
+                    phone_number_id
+                  );
+                  botWaMessageId = sendResult?.messages?.[0]?.id || null;
+                  isDynamicInteractiveSent = Boolean(botWaMessageId);
+                } catch (dynamicInteractiveErr: any) {
+                  console.warn(
+                    `[Bot Agent] Dynamic interactive buttons send failed (${dynamicInteractiveErr?.message || dynamicInteractiveErr}). Falling back to plain text.`
+                  );
+                  botDebugLog(`Dynamic interactive send failed: ${dynamicInteractiveErr?.message || dynamicInteractiveErr}. Falling back to plain text.`);
+                  sendResult = await sendTextMessage(from, buttonBody, phone_number_id);
+                  botWaMessageId = sendResult?.messages?.[0]?.id || null;
+                }
 
                 storedBotReply = await storeMessage({
                   organization_id,
@@ -303,8 +451,8 @@ export function queueBotAgentReply(params: {
                   conversation_id: conv.id,
                   wa_message_id: botWaMessageId,
                   direction: "outbound",
-                  type: "interactive",
-                  content: {
+                  type: isDynamicInteractiveSent ? "interactive" : "text",
+                  content: isDynamicInteractiveSent ? {
                     text: buttonBody,
                     interactive: {
                       type: interactiveType,
@@ -313,6 +461,10 @@ export function queueBotAgentReply(params: {
                       buttons: validatedButtons,
                     },
                     is_bot_reply: true,
+                    bot_agent_id: botResult.agent?.id,
+                    bot_agent_name: botResult.agent?.name,
+                  } : {
+                    text: buttonBody,
                     bot_agent_id: botResult.agent?.id,
                     bot_agent_name: botResult.agent?.name,
                   },
@@ -334,8 +486,8 @@ export function queueBotAgentReply(params: {
                   wa_message_id: botWaMessageId,
                   created_at: storedBotReply?.created_at || new Date().toISOString(),
                   connectedAccount: metadata?.display_phone_number,
-                  type: "interactive",
-                  content: {
+                  type: isDynamicInteractiveSent ? "interactive" : "text",
+                  content: isDynamicInteractiveSent ? {
                     text: buttonBody,
                     interactive: {
                       type: interactiveType,
@@ -343,13 +495,17 @@ export function queueBotAgentReply(params: {
                       footer: footer,
                       buttons: validatedButtons,
                     },
+                  } : {
+                    text: buttonBody,
                   },
                   is_bot_reply: true,
                 });
               } else {
                 botDebugLog(`Replying with plain text for bot "${botResult.agent?.name}"`);
-                let plainTextReply = botResult.reply;
-                if (isJsonButtons && parsedInteractive && parsedInteractive.text) {
+                let plainTextReply = cleanReply;
+                if (extractedFullText) {
+                  plainTextReply = extractedFullText;
+                } else if (isJsonButtons && parsedInteractive && parsedInteractive.text) {
                   plainTextReply = parsedInteractive.text;
                 }
                 previewText = plainTextReply;
@@ -416,8 +572,8 @@ export function queueBotAgentReply(params: {
         }
       });
 
-      botLockMap.set(conv.id, currentPromise);
-    }, 5000)
+      setBotLock(conv.id, currentPromise);
+    }, 1500)
   );
 }
 
@@ -697,6 +853,18 @@ export async function handleWebhook(req: any, res: Response) {
       continue;
     }
 
+    // Account-level onboarding notifications do not carry message metadata.
+    // They cannot establish a tenant mapping or replace the authenticated OAuth
+    // callback that saves the number and its access token.
+    if (change?.field === "account_update" && !metadata?.phone_number_id) {
+      webhookLog("account.update.received", {
+        requestId,
+        event: value?.event || null,
+        waba_id: value?.waba_info?.waba_id || entry?.id || null,
+      });
+      continue;
+    }
+
     // 1. Identify Organization & Account
     const phone_number_id = metadata?.phone_number_id;
     let organization_id: string | null = null;
@@ -707,18 +875,28 @@ export async function handleWebhook(req: any, res: Response) {
         requestId,
         phone_number_id,
       });
-      const { data: acc, error: accountLookupError } = await supabase
+      let { data: acc, error: accountLookupError } = await supabase
         .from("w_wa_accounts")
-        .select("id, organization_id")
+        .select("id, organization_id, offboarding_started_at")
         .eq("phone_number_id", phone_number_id)
         .maybeSingle();
+
+      if (accountLookupError?.code === '42703') {
+        const legacy = await supabase.from("w_wa_accounts").select("id, organization_id")
+          .eq("phone_number_id", phone_number_id).maybeSingle();
+        acc = legacy.data;
+        accountLookupError = legacy.error;
+      }
 
       if (accountLookupError) {
         webhookError("account.lookup.failed", accountLookupError, {
           requestId,
           phone_number_id,
         });
+        continue;
       }
+
+      if (acc?.offboarding_started_at) continue;
 
       if (acc) {
         organization_id = acc.organization_id;
@@ -760,16 +938,86 @@ export async function handleWebhook(req: any, res: Response) {
       continue;
     }
 
+    if (APP_SECRET && wa_account_id) {
+      const usageEvents = [
+        ...(value.messages || [])
+          .filter((message: any) => !message.group_id && !isGroupOrChannelWaId(message.from))
+          .map((message: any) => ({ id: message.id, recipient: message.from, timestamp: message.timestamp, type: "inbound" })),
+        ...(value.statuses || [])
+          .filter((status: any) => status.recipient_type !== "group" && ["sent", "delivered", "read"].includes(status.status))
+          .map((status: any) => ({ id: status.id, recipient: status.recipient_id, timestamp: status.timestamp, type: status.status })),
+      ].filter(event => event.id && /^\d+$/.test(event.recipient) && /^\d{10}$/.test(event.timestamp))
+        .map(event => ({
+          wa_account_id,
+          message_id: event.id,
+          recipient: event.recipient,
+          event_type: event.type,
+          event_at: new Date(Number(event.timestamp) * 1000).toISOString(),
+        }));
+
+      if (usageEvents.length > 0) {
+        try {
+          const { error } = await supabase.from("whatsapp_messaging_events").upsert(usageEvents, {
+            onConflict: "wa_account_id,message_id,event_type",
+            ignoreDuplicates: true,
+          });
+          if (error) throw error;
+        } catch (error) {
+          webhookError("messaging_usage.record_failed", error, { requestId, wa_account_id });
+        }
+      }
+    }
+
     // 2. Handle Messages (Inbound)
     for (const msg of value.messages || []) {
       const contacts = value.contacts || [];
 
       const from = msg.from; // wa_id
+      if (msg?.group_id || isGroupOrChannelWaId(from)) {
+        webhookLog("message.skipped_unsupported_group_webhook", {
+          requestId,
+          wa_message_id: msg?.id || null,
+          group_id: msg?.group_id || null,
+          from: from || null,
+          type: msg?.type || null,
+        });
+        continue;
+      }
+
       const profileName =
         contacts.find((contact: any) => contact?.wa_id === from)?.profile?.name ||
         contacts[0]?.profile?.name ||
         null;
       const wa_message_id = msg.id;
+
+      // Inbound Webhook Idempotency: Ignore duplicate deliveries from Meta retries
+      if (wa_message_id) {
+        if (processedWebhookMessages.has(wa_message_id)) {
+          webhookLog("message.duplicate_skipped_memory", {
+            requestId,
+            wa_message_id,
+          });
+          continue;
+        }
+
+        const { data: existingMsg } = await supabase
+          .from("w_messages")
+          .select("id")
+          .eq("wa_message_id", wa_message_id)
+          .maybeSingle();
+
+        if (existingMsg?.id) {
+          processedWebhookMessages.set(wa_message_id, Date.now());
+          webhookLog("message.duplicate_skipped_db", {
+            requestId,
+            wa_message_id,
+            existing_id: existingMsg.id,
+          });
+          continue;
+        }
+
+        processedWebhookMessages.set(wa_message_id, Date.now());
+      }
 
       let type = msg.type;
       let text = "";
@@ -839,6 +1087,20 @@ export async function handleWebhook(req: any, res: Response) {
                 wa_message_id: targetWaId,
                 reactions: nextReactions,
               });
+              dispatchClientWebhookEvent(
+                organization_id,
+                'message.reaction',
+                {
+                  conversation_id: target.conversation_id,
+                  message_id: target.id,
+                  wa_message_id: targetWaId,
+                  wa_account_id,
+                  emoji: emoji || null,
+                  from,
+                  reactions: nextReactions,
+                },
+                { waAccountId: wa_account_id },
+              );
               webhookLog("reaction.update.ok", {
                 requestId,
                 targetWaId,
@@ -970,8 +1232,10 @@ export async function handleWebhook(req: any, res: Response) {
         {
           direction: "inbound",
           preview: text,
+          isNonIndividual: isNonIndividualThreadContact(contact) || isGroupOrChannelWaId(from),
         },
       );
+      const isNonIndividualThread = isNonIndividualThreadContact(contact) || isGroupOrChannelWaId(from);
       webhookLog("conversation.upsert.ok", {
         requestId,
         conversation_id: conv?.id || null,
@@ -1246,7 +1510,7 @@ export async function handleWebhook(req: any, res: Response) {
                 }
 
                 // If this was an audio message with a transcript, trigger flows or AI bot agent!
-                if (type === "audio" && transcript && conv?.bot_enabled !== false) {
+                if (!isNonIndividualThread && type === "audio" && transcript && conv?.bot_enabled !== false) {
                   webhookLog("bot_agent.voice_transcript.intercepted", {
                     requestId,
                     conversation_id: conv.id,
@@ -1352,6 +1616,7 @@ export async function handleWebhook(req: any, res: Response) {
       }
 
       // E. Bot Auto-Reply
+      if (!isNonIndividualThread) {
       try {
         // Send Meta WhatsApp typing indicator immediately & non-blockingly if bot is enabled for automated response
         const isBotEnabled = conv?.bot_enabled !== false;
@@ -1537,13 +1802,14 @@ export async function handleWebhook(req: any, res: Response) {
             // 2. Send interactive buttons if present
             if (flowResult.interactive?.type === "button" || flowResult.interactive?.type === "cta_url") {
               console.log(`🔘 Flow Engine sending real buttons`);
-              const { body, buttons, footer } = flowResult.interactive;
+              const { body, buttons, footer, header } = flowResult.interactive;
               const sendResult = await sendInteractiveButtons(
                 from,
                 body,
                 buttons || [],
                 footer,
                 phone_number_id,
+                header,
               );
               const botWaMessageId = sendResult?.messages?.[0]?.id || null;
 
@@ -1665,7 +1931,12 @@ export async function handleWebhook(req: any, res: Response) {
               Array.isArray(flowResult.media) &&
               flowResult.media.length > 0
             ) {
-              for (const media of flowResult.media) {
+              const hasMediaInteractiveHeader = flowResult.interactive?.header?.type === "image" || flowResult.interactive?.header?.type === "video";
+              const mediaToSend = hasMediaInteractiveHeader
+                ? flowResult.media.filter((m) => !((m.type === "image" || m.type === "video") && m.buttonUrl))
+                : flowResult.media;
+
+              for (const media of mediaToSend) {
                 try {
                   const sentMedia = await sendFlowMediaMessageMeta({
                     phone_number_id,
@@ -1819,6 +2090,7 @@ export async function handleWebhook(req: any, res: Response) {
         });
         console.error("Bot auto-reply error:", botErr.message || botErr);
       }
+      }
       
       // Auto assign the conversation
       performAutoAssignment(organization_id, conv.id).catch(err => {
@@ -1891,6 +2163,20 @@ export async function handleWebhook(req: any, res: Response) {
           wa_message_id,
           status: newStatus,
         });
+        dispatchClientWebhookEvent(
+          organization_id,
+          'message.status_updated',
+          {
+            message_id: existingMessage?.id || null,
+            wa_message_id,
+            wa_account_id,
+            status: newStatus,
+            recipient_id: status.recipient_id || null,
+            error_message: errorMessage || null,
+            timestamp: status.timestamp || null,
+          },
+          { waAccountId: wa_account_id },
+        );
       }
 
       // Sync status update to whatsapp_message_usage_logs for analytics accuracy

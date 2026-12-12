@@ -1,6 +1,8 @@
 import { supabase } from '../config/supabase.js';
 import { DEFAULT_BILLING_CURRENCY, DEFAULT_BILLING_MARKET, DEFAULT_WHATSAPP_RATE_CARD } from '../utils/billing.js';
+import { isNonIndividualThreadContact } from '../utils/format.js';
 import { io } from '../socket.js';
+import { dispatchClientWebhookEvent } from './clientWebhooks.service.js';
 
 
 export type WhatsappBillingCategory = 'marketing' | 'utility' | 'authentication' | 'service';
@@ -186,6 +188,16 @@ export async function upsertConversation(organization_id: string, wa_account_id:
         .eq('contact_id', contact_id)
         .maybeSingle();
 
+    let isNonIndividual = Boolean(lastMessageOpts?.isNonIndividual);
+    if (!isNonIndividual && contact_id) {
+        const { data: contactRow } = await supabase
+            .from('w_contacts')
+            .select('contact_type, wa_id')
+            .eq('id', contact_id)
+            .maybeSingle();
+        isNonIndividual = isNonIndividualThreadContact(contactRow);
+    }
+
     let newUnread = (existing?.unread_count || 0);
 
     if (lastMessageOpts.direction === 'inbound') {
@@ -205,9 +217,13 @@ export async function upsertConversation(organization_id: string, wa_account_id:
     };
 
     if (existing) {
+        const updatePayload: any = { ...payload };
+        if (isNonIndividual && existing.bot_enabled !== false) {
+            updatePayload.bot_enabled = false;
+        }
         const { data, error } = await supabase
             .from('w_conversations')
-            .update(payload)
+            .update(updatePayload)
             .eq('id', existing.id)
             .select()
             .single();
@@ -220,9 +236,12 @@ export async function upsertConversation(organization_id: string, wa_account_id:
 
         return data;
     } else {
+        const initialBotEnabled = isNonIndividual
+            ? false
+            : (typeof lastMessageOpts?.botEnabled === 'boolean' ? lastMessageOpts.botEnabled : true);
         const { data, error } = await supabase
             .from('w_conversations')
-            .insert({ ...payload, bot_enabled: true })
+            .insert({ ...payload, bot_enabled: initialBotEnabled })
             .select()
             .single();
         if (error) console.error("Conversation Insert Error:", error);
@@ -267,10 +286,10 @@ export async function storeMessage(params: {
     status: "sent" | "delivered" | "read" | "failed";
     is_bot_reply?: boolean;
     bot_agent_id?: string | null;
-    sender_type?: "customer" | "human_agent" | "ai_agent" | "system";
+    sender_type?: "customer" | "human_agent" | "ai_agent" | "system" | "agent" | "user" | string;
     sender_user_id?: string | null;
     is_internal_note?: boolean;
-    automation_source?: "flow" | "ai_agent" | "broadcast" | "manual" | "webhook" | "n8n" | "system" | null;
+    automation_source?: "flow" | "ai_agent" | "broadcast" | "manual" | "webhook" | "n8n" | "system" | string | null;
     handoff_triggered?: boolean;
     metadata?: any;
 }) {
@@ -286,14 +305,35 @@ export async function storeMessage(params: {
         || !!params.bot_agent_id
         || !!params.content?.bot_agent_id;
     const botAgentId = params.bot_agent_id || params.content?.bot_agent_id || null;
-    const senderType = params.sender_type
-        || (params.is_internal_note ? 'system' : null)
-        || (params.direction === 'inbound' ? 'customer' : null)
-        || (isBotReply ? 'ai_agent' : 'human_agent');
-    const automationSource = params.automation_source
+
+    // Strictly normalize sender_type to satisfy DB constraint:
+    // CHECK (sender_type IN ('customer', 'human_agent', 'ai_agent', 'system'))
+    let senderType: 'customer' | 'human_agent' | 'ai_agent' | 'system';
+    const rawSender = String(params.sender_type || '').toLowerCase().trim();
+
+    if (rawSender === 'customer' || (params.direction === 'inbound' && !rawSender)) {
+        senderType = 'customer';
+    } else if (rawSender === 'system' || params.is_internal_note) {
+        senderType = 'system';
+    } else if (rawSender === 'ai_agent' || isBotReply) {
+        senderType = 'ai_agent';
+    } else if (rawSender === 'human_agent' || rawSender === 'agent' || rawSender === 'user' || params.direction === 'outbound') {
+        senderType = 'human_agent';
+    } else {
+        senderType = params.direction === 'inbound' ? 'customer' : 'human_agent';
+    }
+
+    // Strictly normalize automation_source to satisfy DB constraint:
+    // CHECK (automation_source IN ('flow', 'ai_agent', 'broadcast', 'manual', 'webhook', 'n8n', 'system'))
+    let automationSource = params.automation_source
         || (params.content?.is_flow ? 'flow' : null)
         || (isBotReply ? 'ai_agent' : null)
         || (params.direction === 'outbound' ? 'manual' : 'webhook');
+
+    const validSources = new Set(['flow', 'ai_agent', 'broadcast', 'manual', 'webhook', 'n8n', 'system']);
+    if (automationSource && !validSources.has(automationSource)) {
+        automationSource = params.direction === 'outbound' ? 'manual' : 'webhook';
+    }
 
     const payload = {
         organization_id: params.organization_id,
@@ -324,8 +364,43 @@ export async function storeMessage(params: {
         ? supabase.from('w_messages').upsert(payload, { onConflict: 'wa_message_id' })
         : supabase.from('w_messages').insert(payload);
 
-    const { data, error } = await op.select('id, wa_message_id, created_at').maybeSingle();
-    if (error) console.error("Store Message Error:", error);
+    let { data, error } = await op.select('id, wa_message_id, created_at').maybeSingle();
+    if (error) {
+        console.error("Store Message Error on upsert:", error);
+        // Fallback: if ON CONFLICT failed (e.g. missing constraint or conflict syntax), try plain insert
+        if (params.wa_message_id) {
+            const fallback = await supabase.from('w_messages').insert(payload).select('id, wa_message_id, created_at').maybeSingle();
+            if (!fallback.error) {
+                data = fallback.data;
+                error = null;
+            } else {
+                console.error("Store Message Fallback Insert Error:", fallback.error);
+            }
+        }
+    }
+    if (data && !params.is_internal_note && params.organization_id) {
+        dispatchClientWebhookEvent(
+            params.organization_id,
+            params.direction === 'inbound' ? 'message.received' : 'message.sent',
+            {
+                message_id: data.id,
+                wa_message_id: data.wa_message_id || params.wa_message_id || null,
+                conversation_id: params.conversation_id || null,
+                contact_id: params.contact_id || null,
+                direction: params.direction,
+                type: params.type,
+                text: textBody,
+                media_url: mediaUrl,
+                media_mime: mediaMime,
+                status: params.status,
+                sender_type: senderType,
+                is_bot_reply: isBotReply,
+                created_at: data.created_at || new Date().toISOString(),
+            },
+            { waAccountId: (params as any).wa_account_id || params.metadata?.wa_account_id || null },
+        );
+    }
+
     return data;
 }
 

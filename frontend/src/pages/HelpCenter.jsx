@@ -1,3 +1,4 @@
+import InfoHelp from "../components/InfoHelp";
 import { createElement, useState, useMemo } from 'react'
 import {
     HelpCircle,
@@ -373,7 +374,7 @@ export default function HelpCenter() {
                     <HelpCircle className="h-4 w-4" />
                     Support Hub
                 </div>
-                <h1 className="text-3xl font-bold tracking-tight text-gray-950">Help Center</h1>
+                <div className="flex flex-wrap items-center gap-2"><h1 className="text-3xl font-bold tracking-tight text-gray-950">Help Center</h1><InfoHelp tutorial="academy" /></div>
                 <p className="text-sm text-gray-500">
                     Have questions about GAP WhatsApp Pilot? Find detailed answers and feature guides below.
                 </p>
@@ -546,7 +547,7 @@ export default function HelpCenter() {
                 </a>
 
                 <a
-                    href="https://wa.me/919999999999"
+                    href="https://wa.me/getaipilottechsupport"
                     id="help-whatsapp-support"
                     target="_blank"
                     rel="noopener noreferrer"
