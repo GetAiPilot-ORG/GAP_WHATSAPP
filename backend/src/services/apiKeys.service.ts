@@ -122,6 +122,32 @@ function getApiKeyPepper(): string {
   return fallback || 'dev_only_fallback_api_key_pepper_change_me';
 }
 
+/**
+ * Returns the ordered list of peppers accepted when verifying incoming API keys.
+ * Primary pepper is always used for creating new keys; optional previous / legacy
+ * peppers allow zero-downtime rollout when API_KEY_PEPPER is first added or rotated.
+ */
+export function getVerificationPeppers(env: Record<string, string | undefined> = process.env): string[] {
+  const peppers: string[] = [];
+  const pushUnique = (val: string | undefined) => {
+    const trimmed = String(val || '').trim();
+    if (trimmed && !peppers.includes(trimmed)) peppers.push(trimmed);
+  };
+
+  const configured = String(env.API_KEY_PEPPER || '').trim();
+  if (configured) {
+    pushUnique(configured);
+    pushUnique(env.API_KEY_PEPPER_PREVIOUS);
+    // Backward compatibility for keys created on servers before API_KEY_PEPPER was set
+    pushUnique(env.TOKEN_ENCRYPTION_KEY);
+  } else {
+    pushUnique(getApiKeyPepper());
+    pushUnique(env.API_KEY_PEPPER_PREVIOUS);
+  }
+
+  return peppers;
+}
+
 export function hashApiKey(rawKey: string, pepper = getApiKeyPepper()): string {
   return crypto.createHmac('sha256', pepper).update(String(rawKey || '')).digest('hex');
 }
@@ -154,6 +180,26 @@ export function isValidApiKeyFormat(rawKey: string): boolean {
   if (typeof rawKey !== 'string') return false;
   const trimmed = rawKey.trim();
   return /^gap_(?:live|test)_[A-Za-z0-9_-]{32,128}$/.test(trimmed);
+}
+
+export function diagnoseInvalidApiKeyFormat(rawKey: string): string {
+  const trimmed = String(rawKey || '').trim();
+  if (!trimmed) {
+    return 'API key is empty. Pass your full key in Authorization: Bearer <api_key>.';
+  }
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return 'API key contains surrounding quotes. Remove the quotes around the key in the Authorization header.';
+  }
+  if (trimmed.includes('...') || trimmed.includes('•')) {
+    return 'API key looks like a placeholder or masked prefix. Use the full one-time API key shown when the key was created (or rotate the key).';
+  }
+  if (/^gap_(?:live|test)_[A-Za-z0-9_-]{1,31}$/.test(trimmed)) {
+    return 'This looks like a short API key prefix, not the full API key. Use the full ~52-character key shown once when created (or rotate the key to generate a new one).';
+  }
+  return 'Expected a valid Bearer API key (gap_live_... or gap_test_...).';
 }
 
 export function validateRequestedScopes(scopes: unknown): {
@@ -285,7 +331,7 @@ export async function authenticateApiKey(
       ok: false,
       status: 401,
       code: 'INVALID_API_KEY_FORMAT',
-      message: 'Expected a valid Bearer API key (gap_live_... or gap_test_...).',
+      message: diagnoseInvalidApiKeyFormat(rawKey),
     };
   }
 
@@ -298,18 +344,28 @@ export async function authenticateApiKey(
     };
   }
 
-  const presentedHash = hashApiKey(rawKey.trim());
-  const cached = apiKeyCache.get(presentedHash);
-  let record: ApiKeyRecord | null = null;
+  const trimmedKey = rawKey.trim();
+  const candidateHashes = getVerificationPeppers().map((pepper) => hashApiKey(trimmedKey, pepper));
 
-  if (cached && Date.now() - cached.cachedAt < KEY_CACHE_TTL_MS) {
-    record = cached.record;
-  } else {
-    const { data, error } = await supabase
-      .from('w_api_keys')
-      .select('*')
-      .eq('key_hash', presentedHash)
-      .maybeSingle();
+  let record: ApiKeyRecord | null = null;
+  let matchedHash = candidateHashes[0];
+
+  for (const candidateHash of candidateHashes) {
+    const cached = apiKeyCache.get(candidateHash);
+    if (cached && Date.now() - cached.cachedAt < KEY_CACHE_TTL_MS) {
+      record = cached.record;
+      matchedHash = candidateHash;
+      break;
+    }
+  }
+
+  if (!record) {
+    const query =
+      candidateHashes.length === 1
+        ? supabase.from('w_api_keys').select('*').eq('key_hash', candidateHashes[0]).maybeSingle()
+        : supabase.from('w_api_keys').select('*').in('key_hash', candidateHashes).limit(1).maybeSingle();
+
+    const { data, error } = await query;
 
     if (error) {
       console.error('[PublicAPI] Failed to look up API key:', error.message);
@@ -323,11 +379,12 @@ export async function authenticateApiKey(
 
     record = (data as ApiKeyRecord) || null;
     if (record) {
-      apiKeyCache.set(presentedHash, { record, cachedAt: Date.now() });
+      matchedHash = candidateHashes.find((h) => safeHashEqual(record!.key_hash, h)) || candidateHashes[0];
+      apiKeyCache.set(matchedHash, { record, cachedAt: Date.now() });
     }
   }
 
-  const evaluated = evaluateApiKeyRecord(record, presentedHash, clientIp);
+  const evaluated = evaluateApiKeyRecord(record, matchedHash, clientIp);
   if (evaluated.ok && record) {
     const lastWrite = lastUsedWriteAt.get(record.id) || 0;
     if (Date.now() - lastWrite >= LAST_USED_THROTTLE_MS) {

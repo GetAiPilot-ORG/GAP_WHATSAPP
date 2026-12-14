@@ -2,8 +2,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ApiKeyRecord,
+  diagnoseInvalidApiKeyFormat,
   evaluateApiKeyRecord,
   generateApiKeySecret,
+  getVerificationPeppers,
   hashApiKey,
   isValidApiKeyFormat,
   safeHashEqual,
@@ -14,6 +16,7 @@ import {
   SlidingWindowRateLimiter,
   canonicalJsonStringify,
   computeIdempotencyRequestHash,
+  extractBearerApiKey,
   isAccountAllowedForApiKey,
   publicApiRequestContext,
   requireApiScope,
@@ -305,5 +308,37 @@ describe('Public API Foundation - Plan Gating (WP Pro & GAP Enterprise Only)', (
     assert.equal(isPlanEligibleForDeveloperApi('crm_standard', 'CRM Lite'), false);
     assert.equal(isPlanEligibleForDeveloperApi('telegram_monthly', 'TG Pro'), false);
     assert.equal(isPlanEligibleForDeveloperApi(null, null), false);
+  });
+});
+
+describe('Public API Foundation - Auth Parsing, Diagnostics & Pepper Rotation', () => {
+  it('parses Bearer header case-insensitively and tolerates extra spaces', () => {
+    assert.equal(extractBearerApiKey('Bearer gap_live_abc123'), 'gap_live_abc123');
+    assert.equal(extractBearerApiKey('bearer   gap_live_abc123  '), 'gap_live_abc123');
+    assert.equal(extractBearerApiKey('BEARER gap_test_xyz'), 'gap_test_xyz');
+    assert.equal(extractBearerApiKey('Basic dXNlcjpwYXNz'), null);
+    assert.equal(extractBearerApiKey(undefined), null);
+  });
+
+  it('produces actionable diagnostics for short prefixes, masked prefixes, placeholders, and quotes', () => {
+    assert.match(diagnoseInvalidApiKeyFormat('gap_live_hcDIBLpz'), /short API key prefix/i);
+    assert.match(diagnoseInvalidApiKeyFormat('gap_live_hcDIBLpz••••••••'), /masked prefix/i);
+    assert.match(diagnoseInvalidApiKeyFormat('gap_live_...'), /placeholder/i);
+    assert.match(diagnoseInvalidApiKeyFormat('"gap_live_abc"'), /surrounding quotes/i);
+  });
+
+  it('includes legacy TOKEN_ENCRYPTION_KEY and API_KEY_PEPPER_PREVIOUS for zero-downtime pepper rollout', () => {
+    const peppers = getVerificationPeppers({
+      API_KEY_PEPPER: 'new-pepper-secret',
+      API_KEY_PEPPER_PREVIOUS: 'prev-pepper-secret',
+      TOKEN_ENCRYPTION_KEY: 'legacy-token-key',
+    });
+    assert.deepEqual(peppers, ['new-pepper-secret', 'prev-pepper-secret', 'legacy-token-key']);
+
+    const deduped = getVerificationPeppers({
+      API_KEY_PEPPER: 'same-secret',
+      TOKEN_ENCRYPTION_KEY: 'same-secret',
+    });
+    assert.deepEqual(deduped, ['same-secret']);
   });
 });
