@@ -415,12 +415,14 @@ export default function DeveloperPortal() {
   };
 
   const handleRevokeKey = async (key) => {
-    const confirmed = await confirmDialog({
-      title: `Revoke "${key.name}"?`,
-      message: 'Any server or integration using this API key will immediately receive 401 API_KEY_REVOKED. This cannot be undone.',
-      confirmText: 'Revoke Immediately',
-      variant: 'danger',
-    });
+    const confirmed = await confirmDialog(
+      'Any server or integration using this API key will immediately receive 401 API_KEY_REVOKED. This cannot be undone.',
+      {
+        title: `Revoke "${key.name}"?`,
+        confirmLabel: 'Revoke Immediately',
+        tone: 'danger',
+      },
+    );
     if (!confirmed) return;
 
     try {
@@ -553,11 +555,14 @@ export default function DeveloperPortal() {
   };
 
   const handleRotateWebhookSecret = async (hook) => {
-    const confirmed = await confirmDialog({
-      title: `Rotate signing secret for "${hook.name}"?`,
-      message: 'A new whsec_ secret will be generated immediately. Update your webhook server right away so signature verification continues passing.',
-      confirmText: 'Rotate Secret',
-    });
+    const confirmed = await confirmDialog(
+      'A new whsec_ secret will be generated immediately. Update your webhook server right away so signature verification continues passing.',
+      {
+        title: `Rotate signing secret for "${hook.name}"?`,
+        confirmLabel: 'Rotate Secret',
+        tone: 'warning',
+      },
+    );
     if (!confirmed) return;
 
     try {
@@ -577,12 +582,14 @@ export default function DeveloperPortal() {
   };
 
   const handleDeleteWebhook = async (hook) => {
-    const confirmed = await confirmDialog({
-      title: `Delete webhook "${hook.name}"?`,
-      message: 'Deliveries to this URL will stop immediately and its delivery history will be removed.',
-      confirmText: 'Delete Webhook',
-      variant: 'danger',
-    });
+    const confirmed = await confirmDialog(
+      'Deliveries to this URL will stop immediately and its delivery history will be removed.',
+      {
+        title: `Delete webhook "${hook.name}"?`,
+        confirmLabel: 'Delete Webhook',
+        tone: 'danger',
+      },
+    );
     if (!confirmed) return;
 
     try {
