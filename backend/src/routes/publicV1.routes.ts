@@ -117,11 +117,15 @@ router.get('/webhooks/:id/deliveries', requireApiScope('webhooks:read'), listWeb
 router.post('/webhooks/deliveries/:deliveryId/replay', requireApiScope('webhooks:manage'), replayWebhookDeliveryHandler);
 
 // Catch unknown /api/v1 routes with standardized JSON 404 envelope
-router.use((_req, res) => {
+router.use((req, res) => {
+  const cleanPath = String(req.originalUrl || req.path || '').split('?')[0];
+  const hasDuplicateBase = /\/api\/v1\/.*\/api\/v1(\/|$)/i.test(cleanPath);
   return sendPublicApiError(res, {
     status: 404,
     code: 'ROUTE_NOT_FOUND',
-    message: 'The requested /api/v1 endpoint does not exist.',
+    message: hasDuplicateBase
+      ? `Endpoint ${req.method} ${cleanPath} does not exist. Check your Base URL — it looks like /api/v1 was included twice (use https://whatsapp.getaipilot.in/api/v1 or https://whatsapp.getaipilot.in without /me).`
+      : `The requested endpoint (${req.method} ${cleanPath}) does not exist.`,
   });
 });
 

@@ -140,6 +140,17 @@ export function publicApiRequestContext(req: PublicApiRequest, res: Response, ne
 }
 
 /**
+ * Extract Bearer token per RFC 6750 (case-insensitive scheme, tolerates extra spaces).
+ */
+export function extractBearerApiKey(authHeader: string | string[] | undefined): string | null {
+  const headerValue = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+  const trimmed = String(headerValue || '').trim();
+  const match = /^Bearer\s+(.+)$/i.exec(trimmed);
+  if (!match) return null;
+  return match[1].trim();
+}
+
+/**
  * 2. Bearer API Key Authentication + Subscription Gate + Tenant Binding.
  */
 export async function publicApiAuthMiddleware(
@@ -147,8 +158,8 @@ export async function publicApiAuthMiddleware(
   res: Response,
   next: NextFunction,
 ) {
-  const authHeader = String(req.headers.authorization || '').trim();
-  if (!authHeader.startsWith('Bearer ')) {
+  const rawKey = extractBearerApiKey(req.headers.authorization);
+  if (rawKey === null) {
     return sendPublicApiError(res, {
       status: 401,
       code: 'MISSING_API_KEY',
@@ -156,7 +167,6 @@ export async function publicApiAuthMiddleware(
     });
   }
 
-  const rawKey = authHeader.slice(7).trim();
   const result = await authenticateApiKey(rawKey, getClientIp(req));
   if (!result.ok || !result.context) {
     return sendPublicApiError(res, {

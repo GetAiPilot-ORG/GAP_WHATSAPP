@@ -958,7 +958,15 @@ export default function DeveloperPortal() {
                               {key.environment}
                             </span>
                           </div>
-                          <div className="mt-1 font-mono text-[11px] text-gray-500">{key.key_prefix}••••••••</div>
+                          <div
+                            className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-gray-500"
+                            title="Prefix only — the full API key is shown once when created. Rotate the key if you need a new secret."
+                          >
+                            <span>{key.key_prefix}••••••••</span>
+                            <span className="rounded bg-gray-100 px-1 py-0.5 font-sans text-[9px] font-medium text-gray-400">
+                              prefix only
+                            </span>
+                          </div>
                         </td>
                         <td className="px-4 py-3.5">
                           <span className={clsx('inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold', status.tone)}>
