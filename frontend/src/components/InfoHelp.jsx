@@ -2,7 +2,15 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { Info } from "lucide-react";
 
-export default function InfoHelp({
+import TutorialHelp from "./TutorialHelp";
+import tutorials from "../config/tutorials";
+
+export default function InfoHelp({ tutorial, ...props }) {
+  const videos = tutorials[tutorial];
+  return videos ? <TutorialHelp videos={videos} {...props} /> : <TextInfoHelp {...props} />;
+}
+
+function TextInfoHelp({
   text,
   side = "top",
   align = "center",

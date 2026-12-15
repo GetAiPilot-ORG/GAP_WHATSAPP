@@ -710,13 +710,32 @@ export async function syncAllEnabledAgentCalendars() {
 
   if (error || !agents) return { synced: 0, failed: 0, skipped: 0 };
 
+  const enabledAgents = agents.filter((agent: any) => {
+    const calendar = calendarSettings(agent);
+    return calendar?.enabled && calendar?.calendar_id && agent.organization_id;
+  });
+  if (!enabledAgents.length) return { synced: 0, failed: 0, skipped: 0 };
+
+  const organizationIds = [...new Set(enabledAgents.map((agent: any) => agent.organization_id))];
+  const { data: integrations, error: integrationError } = await supabase
+    .from('w_integrations')
+    .select('organization_id')
+    .eq('provider', 'google_calendar')
+    .not('refresh_token_encrypted', 'is', null)
+    .in('organization_id', organizationIds);
+  if (integrationError) throw integrationError;
+  const connectedOrganizations = new Set(integrations.map((integration: { organization_id: string }) => integration.organization_id));
+
   let synced = 0;
   let failed = 0;
   let skipped = 0;
 
-  for (const agent of agents) {
+  for (const agent of enabledAgents) {
+    if (!connectedOrganizations.has(agent.organization_id)) {
+      skipped++;
+      continue;
+    }
     const cal = calendarSettings(agent);
-    if (!cal?.enabled || !cal?.calendar_id) continue;
 
     // Multi-instance guard: skip if synced cleanly within the last 4 minutes
     const lastSyncMs = cal.last_synced_at ? Date.parse(cal.last_synced_at) : 0;

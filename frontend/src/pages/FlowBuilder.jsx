@@ -1,3 +1,4 @@
+import InfoHelp from "../components/InfoHelp";
 import { QuickReplyInventory } from "../components/flow-builder/QuickReplyTriggers";
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -404,7 +405,7 @@ export default function FlowBuilder() {
             {/* Header */}
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                    <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-slate-950">Flow Builder</h1>
+                    <div className="flex flex-wrap items-center gap-2"><h1 className="text-[22px] font-semibold tracking-[-0.02em] text-slate-950">Flow Builder</h1><InfoHelp tutorial="flows" /></div>
                     <p className="mt-1 text-[13px] text-slate-500">
                         Create automated message flows for your WhatsApp automation
                     </p>

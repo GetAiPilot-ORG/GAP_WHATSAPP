@@ -2,6 +2,21 @@ import { supabase } from '../config/supabase.js';
 import { io } from '../socket.js';
 
 /**
+ * Preserve `bot_active` during background auto-assignment when the bot is actively
+ * handling a conversation and no handoff was requested. Only transition to
+ * `human_active` / `handoff_requested` when handoff was requested or the bot is off.
+ */
+export function resolveAutoAssignHandoffStatus(
+    current: { bot_enabled?: boolean | null; handoff_status?: string | null } | null | undefined,
+    assigned: boolean
+): 'bot_active' | 'human_active' | 'handoff_requested' {
+    const status = String(current?.handoff_status || '').trim();
+    const botIsHandling = current?.bot_enabled !== false && (!status || status === 'bot_active');
+    if (botIsHandling) return 'bot_active';
+    return assigned ? 'human_active' : 'handoff_requested';
+}
+
+/**
  * Perform auto-assignment for a conversation based on availability, capacity, and round-robin batch size.
  */
 export async function performAutoAssignment(
@@ -117,13 +132,21 @@ export async function performAutoAssignment(
             newBatchCount = 1;
         }
 
-        // 5. Update conversation atomically to prevent double-assignment / race conditions
+        // 5. Fetch current bot/handoff state and update conversation atomically
+        const { data: currentConv } = await supabase
+            .from('w_conversations')
+            .select('bot_enabled, handoff_status')
+            .eq('id', conversation_id)
+            .maybeSingle();
+
+        const nextHandoffStatus = resolveAutoAssignHandoffStatus(currentConv, true);
+
         const { data: updatedConv, error: updErr } = await supabase
             .from('w_conversations')
             .update({
                 assigned_to: nextAgentId,
                 assigned_agent_id: nextAgentId,
-                handoff_status: 'human_active'
+                handoff_status: nextHandoffStatus
             })
             .eq('id', conversation_id)
             .is('assigned_to', null) // Atomic check
@@ -185,12 +208,20 @@ export async function performAutoAssignment(
  */
 async function applyFallbackState(conversation_id: string) {
     try {
+        const { data: currentConv } = await supabase
+            .from("w_conversations")
+            .select("bot_enabled, handoff_status")
+            .eq("id", conversation_id)
+            .maybeSingle();
+
+        const nextHandoffStatus = resolveAutoAssignHandoffStatus(currentConv, false);
+
         const { error } = await supabase
             .from("w_conversations")
             .update({
                 assigned_to: null,
                 assigned_agent_id: null,
-                handoff_status: 'handoff_requested'
+                handoff_status: nextHandoffStatus
             })
             .eq("id", conversation_id);
 

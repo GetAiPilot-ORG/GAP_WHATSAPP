@@ -8,10 +8,11 @@ import { performAutoAssignment } from './assignment.service.js';
 import { uploadMediaToStorage } from './broadcast.service.js';
 import { processFlowEngine } from './flows.service.js';
 import { getBotAgentReply } from './ai.service.js';
-import { setBotDebounce, clearBotDebounce, getBotLock, setBotLock } from './botDebounce.service.js';
+import { setBotDebounce, clearBotDebounce, getBotLock, setBotLock, bumpBotTurn, isCurrentBotTurn } from './botDebounce.service.js';
 import { sendPushNotificationToOrg } from './push.service.js';
 import { sendOutboundMessage } from './outboundDispatch.service.js';
 import { isGroupOrChannelWaId, isNonIndividualThreadContact } from '../utils/format.js';
+import { dispatchClientWebhookEvent } from './clientWebhooks.service.js';
 
 export interface InboundMediaPayload {
   buffer?: Buffer;
@@ -141,6 +142,20 @@ export async function ingestInboundMessage(
         wa_message_id: reaction.targetWaMessageId,
         reactions: nextReactions,
       });
+      dispatchClientWebhookEvent(
+        organizationId,
+        'message.reaction',
+        {
+          conversation_id: targetMessage.conversation_id,
+          message_id: targetMessage.id,
+          wa_message_id: reaction.targetWaMessageId,
+          wa_account_id: waAccountId || null,
+          emoji: reaction.emoji || null,
+          from: reaction.from || contactWaId,
+          reactions: nextReactions,
+        },
+        { waAccountId: waAccountId || null },
+      );
 
       return {
         status: 'reaction_applied',
@@ -414,20 +429,25 @@ export async function ingestInboundMessage(
         }
 
         clearBotDebounce(debounceKey);
+        const myTurn = bumpBotTurn(debounceKey);
 
         setBotDebounce(
           debounceKey,
           setTimeout(async () => {
             clearBotDebounce(debounceKey);
+            if (!isCurrentBotTurn(debounceKey, myTurn)) return;
 
             const prevPromise = getBotLock(debounceKey);
             const nextPromise = prevPromise.then(async () => {
               try {
+                if (!isCurrentBotTurn(debounceKey, myTurn)) return;
                 const botResult = await getBotAgentReply({
                   organization_id: organizationId,
                   conversation_id: conv.id,
                   text: interactive?.id || inboundText,
                 });
+
+                if (!isCurrentBotTurn(debounceKey, myTurn)) return;
 
                 if (botResult?.reply) {
                   botReplied = true;

@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { Request, Response } from "express";
 import fs from "fs";
 import { supabase } from "../config/supabase.js";
 import { io } from "../socket.js";
 import { encryptToken, decryptToken } from "../utils/crypto.js";
-import { AccountHealthService } from "../services/accountHealth.service.js";
+import { AccountHealthService, recordNumberQuality } from "../services/accountHealth.service.js";
 import { cleanText, cleanNullableText, isValidEmail } from "../utils/format.js";
 import {
   enrichTemplateExamplesWithRealisticSamples,
@@ -18,6 +19,7 @@ import {
   getQrAccountDiagnostics,
   isMetaCloudAccount,
   getOrgWhatsappAccount,
+  fetchMetaMessagingLimits,
   fetchMetaBusinessProfile,
   uploadMetaProfilePicture,
   updateMetaBusinessProfile,
@@ -238,48 +240,144 @@ export async function getAccountMessagingLimits(req: any, res: Response) {
     if (!orgId) return res.status(400).json({ error: "No organization found" });
 
     const account = await getOrgWhatsappAccount(req.params.id, orgId);
+    if (!account) return res.status(404).json({ error: "WhatsApp account not found" });
     if (!account.phone_number_id || !account.access_token_encrypted) {
       return res.status(400).json({ error: "This account is not connected through Meta Cloud API" });
     }
 
     const token = decryptToken(account.access_token_encrypted);
-    const fields = "id,display_phone_number,verified_name,quality_rating,messaging_limit_tier,code_verification_status";
-    const response = await fetch(
-      `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(account.phone_number_id)}?fields=${fields}`,
-      { headers: { Authorization: `Bearer ${token}` } },
-    );
-    const data: any = await response.json();
+    const checkedAt = new Date();
+    const windowStart = new Date(checkedAt.getTime() - 24 * 60 * 60 * 1000).toISOString();
+    const recentBroadcasts = () => supabase.from("w_campaign_recipients")
+      .select("id", { count: "exact", head: true })
+      .eq("organization_id", orgId)
+      .eq("wa_account_id", account.id)
+      .gte("accepted_at", windowStart)
+      .lte("accepted_at", checkedAt.toISOString());
 
-    if (!response.ok || data.error) {
-      return res.status(response.status || 502).json({
-        error: data.error?.message || "Meta could not load messaging limits",
-      });
-    }
+    // Older campaigns only wrote to message history. Queued campaigns also write
+    // there, so exclude rows linked to a campaign recipient to avoid double counting.
+    const legacyBroadcasts = () => supabase.from("w_messages")
+      .select("id, w_conversations!inner(wa_account_id, organization_id)", { count: "exact", head: true })
+      .eq("organization_id", orgId)
+      .eq("w_conversations.organization_id", orgId)
+      .eq("w_conversations.wa_account_id", account.id)
+      .eq("automation_source", "broadcast")
+      .eq("direction", "outbound")
+      .not("wa_message_id", "is", null)
+      .not("wa_message_id", "like", "broadcast-%")
+      .is("metadata->>campaign_recipient_id", null)
+      .gte("created_at", windowStart)
+      .lte("created_at", checkedAt.toISOString());
 
-    let messagingLimitTier = data.messaging_limit_tier || account.messaging_limit;
-    if (!messagingLimitTier || messagingLimitTier === 'NULL' || messagingLimitTier === 'null' || messagingLimitTier === 'UNKNOWN') {
-      messagingLimitTier = "TIER_2K";
-    }
+    const [meta, submitted, delivered, legacySubmitted, legacyDelivered, portfolioUsage] = await Promise.allSettled([
+      fetchMetaMessagingLimits(account.phone_number_id, token),
+      recentBroadcasts(),
+      recentBroadcasts().or("delivered_at.not.is.null,read_at.not.is.null"),
+      legacyBroadcasts(),
+      legacyBroadcasts().in("status", ["delivered", "read"]),
+      process.env.META_APP_SECRET ? supabase.rpc("get_whatsapp_messaging_usage", { p_org_id: orgId, p_account_id: account.id }) : null,
+    ]);
 
-    let qualityRating = data.quality_rating || account.quality_rating;
-    if (!qualityRating || qualityRating === 'NULL' || qualityRating === 'null' || qualityRating === 'UNKNOWN') {
-      qualityRating = "GREEN";
+    if (meta.status === "rejected") {
+      console.error("[whatsapp/messaging-limits] Meta request failed:", meta.reason);
     }
+    const data = meta.status === "fulfilled" ? meta.value : {};
+    const counts = [submitted, delivered, legacySubmitted, legacyDelivered].map(result => {
+      return result.status === "fulfilled" && !result.value.error ? result.value.count : null;
+    });
+    const [currentSubmitted, currentDelivered, previousSubmitted, previousDelivered] = counts;
+    const broadcastUsage = currentSubmitted != null && currentDelivered != null
+      && previousSubmitted != null && previousDelivered != null
+      ? { submitted: currentSubmitted + previousSubmitted, delivered: currentDelivered + previousDelivered }
+      : null;
 
     res.json({
-      messaging_limit_tier: messagingLimitTier,
-      quality_rating: qualityRating,
+      messaging_limit_tier: data.whatsapp_business_manager_messaging_limit ?? null,
+      quality_rating: ["GREEN", "YELLOW", "RED"].includes(data.quality_rating) ? data.quality_rating : null,
+      broadcast_usage: broadcastUsage,
+      portfolio_usage: portfolioUsage.status === "fulfilled" && !portfolioUsage.value?.error
+        ? portfolioUsage.value?.data ?? null
+        : null,
       code_verification_status: data.code_verification_status || null,
       verified_name: data.verified_name || account.verified_name || null,
       display_phone_number: data.display_phone_number || account.display_phone_number || null,
-      fetched_at: new Date().toISOString(),
-      source: "meta_live",
+      fetched_at: meta.status === "fulfilled" ? checkedAt.toISOString() : null,
+      source: meta.status === "fulfilled" ? "meta_live" : null,
     });
   } catch (err: any) {
     console.error("[whatsapp/messaging-limits] Error:", err);
     res.status(/not found/i.test(err.message) ? 404 : 500).json({
       error: err.message || "Failed to load messaging limits",
     });
+  }
+}
+
+export async function getAccountQualityHistory(req: any, res: Response) {
+  try {
+    const account = await getOrgWhatsappAccount(req.params.id, req.organization_id);
+    if (!account?.phone_number_id || !account.whatsapp_business_account_id) {
+      return res.status(404).json({ error: "Meta WhatsApp account not found" });
+    }
+
+    let current = null;
+    if (account.access_token_encrypted) {
+      try {
+        const meta = await fetchMetaMessagingLimits(account.phone_number_id, decryptToken(account.access_token_encrypted));
+        const checkedAt = new Date();
+        current = {
+          quality_rating: ["GREEN", "YELLOW", "RED"].includes(meta.quality_rating) ? meta.quality_rating : null,
+          messaging_limit_tier: meta.whatsapp_business_manager_messaging_limit ?? null,
+          checked_at: checkedAt.toISOString(),
+        };
+        await recordNumberQuality(account.id, meta, checkedAt);
+      } catch (error) {
+        console.warn("[AccountHealth] Live quality check unavailable:", (error as Error).message);
+      }
+    }
+
+    const { data, error } = await supabase.from("whatsapp_number_quality_history")
+      .select("observed_at, quality_rating, messaging_limit_tier")
+      .eq("wa_account_id", account.id)
+      .gte("observed_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
+      .order("observed_at", { ascending: false })
+      .limit(1000);
+    res.json({ current, history: error ? null : data.reverse() });
+  } catch (error) {
+    console.error("[AccountHealth] Quality history failed:", error);
+    res.status(500).json({ error: "Number health is unavailable" });
+  }
+}
+
+export async function getCrmAccountMessagingLimits(req: any, res: Response) {
+  res.setHeader("Cache-Control", "no-store");
+  const credential = req.get("Authorization")?.match(/^Bearer ([0-9a-f]{64})$/)?.[1];
+  if (!credential) return res.status(401).json({ error: "Open CRM from the GAP dashboard to view usage" });
+
+  try {
+    const { data: access, error } = await supabase.from("whatsapp_usage_access")
+      .select("organization_id, user_id")
+      .eq("token_hash", createHash("sha256").update(credential).digest("hex"))
+      .gt("expires_at", new Date().toISOString())
+      .maybeSingle();
+    if (error) return res.status(503).json({ error: "WhatsApp usage is unavailable" });
+    if (!access) return res.status(401).json({ error: "Open CRM from the GAP dashboard to view usage" });
+
+    const { data: membership, error: membershipError } = await supabase.from("organization_members")
+      .select("id")
+      .eq("organization_id", access.organization_id)
+      .eq("user_id", access.user_id)
+      .eq("is_active", true)
+      .limit(1)
+      .maybeSingle();
+    if (membershipError) return res.status(503).json({ error: "WhatsApp usage is unavailable" });
+    if (!membership) return res.status(403).json({ error: "WhatsApp usage is unavailable for this workspace" });
+
+    req.organization_id = access.organization_id;
+    return getAccountMessagingLimits(req, res);
+  } catch (error) {
+    console.error("[whatsapp/messaging-limits] CRM access check failed:", error);
+    return res.status(503).json({ error: "WhatsApp usage is unavailable" });
   }
 }
 

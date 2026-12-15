@@ -2,6 +2,7 @@ import { supabase } from '../config/supabase.js';
 import { DEFAULT_BILLING_CURRENCY, DEFAULT_BILLING_MARKET, DEFAULT_WHATSAPP_RATE_CARD } from '../utils/billing.js';
 import { isNonIndividualThreadContact } from '../utils/format.js';
 import { io } from '../socket.js';
+import { dispatchClientWebhookEvent } from './clientWebhooks.service.js';
 
 
 export type WhatsappBillingCategory = 'marketing' | 'utility' | 'authentication' | 'service';
@@ -363,8 +364,43 @@ export async function storeMessage(params: {
         ? supabase.from('w_messages').upsert(payload, { onConflict: 'wa_message_id' })
         : supabase.from('w_messages').insert(payload);
 
-    const { data, error } = await op.select('id, wa_message_id, created_at').maybeSingle();
-    if (error) console.error("Store Message Error:", error);
+    let { data, error } = await op.select('id, wa_message_id, created_at').maybeSingle();
+    if (error) {
+        console.error("Store Message Error on upsert:", error);
+        // Fallback: if ON CONFLICT failed (e.g. missing constraint or conflict syntax), try plain insert
+        if (params.wa_message_id) {
+            const fallback = await supabase.from('w_messages').insert(payload).select('id, wa_message_id, created_at').maybeSingle();
+            if (!fallback.error) {
+                data = fallback.data;
+                error = null;
+            } else {
+                console.error("Store Message Fallback Insert Error:", fallback.error);
+            }
+        }
+    }
+    if (data && !params.is_internal_note && params.organization_id) {
+        dispatchClientWebhookEvent(
+            params.organization_id,
+            params.direction === 'inbound' ? 'message.received' : 'message.sent',
+            {
+                message_id: data.id,
+                wa_message_id: data.wa_message_id || params.wa_message_id || null,
+                conversation_id: params.conversation_id || null,
+                contact_id: params.contact_id || null,
+                direction: params.direction,
+                type: params.type,
+                text: textBody,
+                media_url: mediaUrl,
+                media_mime: mediaMime,
+                status: params.status,
+                sender_type: senderType,
+                is_bot_reply: isBotReply,
+                created_at: data.created_at || new Date().toISOString(),
+            },
+            { waAccountId: (params as any).wa_account_id || params.metadata?.wa_account_id || null },
+        );
+    }
+
     return data;
 }
 

@@ -4,6 +4,7 @@ import {
     Calendar,
     ChevronDown,
     ChevronsUpDown,
+    Code2,
     Briefcase,
     CreditCard,
     FileText,
@@ -61,6 +62,7 @@ const navigation = [
         ]
     },
     { name: 'WA Link Generator', href: '/wa-link-generator', icon: MessageCircle },
+    { name: 'Developer API', href: '/developer-api', icon: Code2, badge: 'PRO' },
 ]
 
 const SELECTED_WA_ACCOUNT_KEY = 'selected_wa_account_id'

@@ -58,6 +58,7 @@ const WhatsAppConnect = lazyWithRetry(() => import('./pages/WhatsAppConnect'))
 const WhatsAppOffboarding = lazyWithRetry(() => import('./pages/WhatsAppOffboarding'))
 const WhatsAppNumberPage = lazyWithRetry(() => import('./pages/WhatsAppNumberPage'))
 const WhatsAppLinkGenerator = lazyWithRetry(() => import('./pages/WhatsAppLinkGenerator'))
+const DeveloperPortal = lazyWithRetry(() => import('./pages/DeveloperPortal'))
 const ScheduledMeetings = lazyWithRetry(() => import('./pages/ScheduledMeetings'))
 const PrivacyPolicy = lazyWithRetry(() => import('./pages/LegalPrivacyNotice'))
 const PublicBookingPage = lazyWithRetry(() => import('./pages/PublicBookingPage'))
@@ -138,6 +139,7 @@ export default function App() {
                         <Route path="scheduled-meetings" element={<Suspense fallback={<PageFallback />}><ScheduledMeetings /></Suspense>} />
                         <Route path="help" element={<Suspense fallback={<PageFallback />}><HelpCenter /></Suspense>} />
                         <Route path="wa-link-generator" element={<Suspense fallback={<PageFallback />}><WhatsAppLinkGenerator /></Suspense>} />
+                        <Route path="developer-api" element={<Suspense fallback={<PageFallback />}><DeveloperPortal /></Suspense>} />
                       </Route>
                     </Routes>
                   </MaintenanceGuard>

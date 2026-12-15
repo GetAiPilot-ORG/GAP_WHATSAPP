@@ -133,7 +133,7 @@ export default function AgentCalendarSettings({ value, onChange, agentId, onAgen
             </div>
             <p className="mt-4 text-sm text-gray-600">Google connection is shared with this workspace’s appointment features. Reconnecting changes the connected account for those features too. Choose a dedicated calendar containing sessions you want customers to see. Event titles, descriptions, times, locations and meeting links are saved in the agent database and verified live when customers ask. Private events are excluded.</p>
             <div className="mt-4 flex flex-wrap gap-2">
-                <button type="button" onClick={connect} className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">{calendars.length ? 'Reconnect Google' : 'Connect Google'}</button>
+                <button type="button" onClick={connect} className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">{calendars.length || value.calendar_id ? 'Reconnect Google' : 'Connect Google'}</button>
                 <button type="button" disabled={loading} onClick={load} className="rounded-lg px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50">{loading ? 'Loading calendars…' : 'Refresh calendars'}</button>
             </div>
             {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}

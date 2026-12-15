@@ -396,7 +396,7 @@ export default function BotAgents() {
                                 <Sparkle size={14} weight="fill" className="text-blue-600" />
                                 WhatsApp AI setup
                             </div>
-                            <h1 className="mt-3 text-xl font-bold text-gray-900 tracking-tight">Bot Agents</h1>
+                            <div className="flex flex-wrap items-center gap-2"><h1 className="mt-3 text-xl font-bold text-gray-900 tracking-tight">Bot Agents</h1><InfoHelp tutorial="settings" /></div>
                             <p className="mt-2 text-sm leading-6 text-gray-600">Aapke WhatsApp ke liye trained assistant. Pehle docs add karo, phir ek agent create karo, aur auto replies on kar do.</p>
                         </div>
                         <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:flex-wrap sm:items-center sm:w-auto">
