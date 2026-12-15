@@ -20,24 +20,65 @@ const PLAN_PRICES: Record<string, { label: string; prices: Record<number, number
     pro: { label: 'Pro', prices: { 1: 349900, 12: 3499000 } },
 };
 
-function normalizePlanId(planId: any): string | null {
-    const value = String(planId || '').toLowerCase();
-    if (!value) return null;
-    
-    const isWhatsApp = value.startsWith('whatsapp_') || value.startsWith('wa_') || value.startsWith('wa ') || ['starter', 'growth', 'pro', 'enterprise'].includes(value);
-    
+function parsePlanTokens(planId: any): string[] {
+    if (!planId) return [];
+    const s = String(planId).trim();
+    if (!s) return [];
+    if (s.startsWith('[') && s.endsWith(']')) {
+        try {
+            const parsed = JSON.parse(s);
+            if (Array.isArray(parsed)) return parsed.map(v => String(v || '').trim()).filter(Boolean);
+        } catch {
+            // fall through
+        }
+    }
+    return [s];
+}
+
+function normalizeSinglePlanId(planId: any): string | null {
+    const value = String(planId || '').trim().toLowerCase();
+    if (!value || value === 'free' || value === 'free_trial') return null;
+
+    const isGlobalBundle =
+        value.includes('enterprise') ||
+        value.includes('enterprice') ||
+        value.includes('gap_scale') ||
+        value.includes('gap_core') ||
+        value.includes('gap core') ||
+        value.includes('gap_max') ||
+        value.includes('all_in_one') ||
+        value.includes('bundle') ||
+        value.includes('ultimate');
+
+    const isOtherPlatformOnly =
+        !isGlobalBundle &&
+        ['calling', 'call_', 'voice', 'telecalling', 'telegram', 'tg_', 'social', 'spstarter', 'spgrowth', 'slite', 'sgrowth', 'crm_'].some(
+            prefix => value.includes(prefix)
+        );
+    if (isOtherPlatformOnly) return null;
+
+    const isWhatsApp = value.startsWith('whatsapp_') || value.startsWith('wa_') || value.startsWith('wp_') || ['starter', 'growth', 'pro', 'enterprise'].includes(value);
+
     if (isWhatsApp) {
         if (value.includes('starter')) return 'starter';
         if (value.includes('growth')) return 'growth';
         if (value.includes('pro') || value.includes('premium')) return 'pro';
         if (value.includes('enterprise') || value.includes('enterprice')) return 'enterprise';
     }
-    
-    if (value.includes('enterprise') || value.includes('enterprice') || value.includes('scale')) return 'enterprise';
-    if (value.includes('core') || value.includes('growth')) return 'growth';
-    if (value.includes('all_in_one') || value.includes('bundle')) return 'growth';
-    if (value.includes('ultimate')) return 'enterprise';
+
+    if (value.includes('enterprise') || value.includes('enterprice') || value.includes('gap_scale') || value.includes('ultimate')) return 'enterprise';
+    if (value.includes('gap_pro')) return 'pro';
+    if (value.includes('core') || value.includes('growth') || value.includes('all_in_one') || value.includes('bundle') || value.includes('gap_max')) return 'growth';
     return PLAN_RANKS[value] ? value : null;
+}
+
+function normalizePlanId(planId: any): string | null {
+    const tokens = parsePlanTokens(planId);
+    if (!tokens.length) return null;
+    return tokens
+        .map(normalizeSinglePlanId)
+        .filter((id): id is string => !!id && !!PLAN_RANKS[id])
+        .sort((a, b) => PLAN_RANKS[b] - PLAN_RANKS[a])[0] || null;
 }
 
 function getHighestRankedPlanId(...planIds: any[]): string | null {
@@ -392,7 +433,8 @@ export const getBillingOverview = async (req: any, res: Response) => {
                 const [
                     subscriptionResult,
                     invoicesResult,
-                    creditLedgerResult
+                    creditLedgerResult,
+                    ownerProfResult
                 ] = await Promise.all([
                     supabase
                         .from('app_user_subscriptions')
@@ -408,10 +450,37 @@ export const getBillingOverview = async (req: any, res: Response) => {
                     supabase
                         .from('subscription_credit_ledger')
                         .select('amount_paise')
-                        .eq('user_id', ownerUserId)
+                        .eq('user_id', ownerUserId),
+                    supabase
+                        .from('profiles')
+                        .select('is_admin, role')
+                        .eq('id', ownerUserId)
+                        .maybeSingle()
                 ]);
 
-                if (!subscriptionResult.error) subscription = subscriptionResult.data;
+                const ownerRole = String(ownerProfResult.data?.role || '').toLowerCase();
+                const isOwnerAdmin = Boolean(ownerProfResult.data?.is_admin) || ownerRole === 'admin';
+                const isOwnerTester = !isOwnerAdmin && ownerRole === 'tester';
+
+                if (isOwnerAdmin) {
+                    subscription = {
+                        user_id: ownerUserId,
+                        plan_id: 'gap_enterprice',
+                        plan_label: 'GAP Enterprise',
+                        status: 'active',
+                        expires_at: null,
+                    };
+                } else if (isOwnerTester) {
+                    subscription = {
+                        user_id: ownerUserId,
+                        plan_id: 'gap_core',
+                        plan_label: 'GAP Core',
+                        status: 'active',
+                        expires_at: null,
+                    };
+                } else if (!subscriptionResult.error) {
+                    subscription = subscriptionResult.data;
+                }
                 if (!invoicesResult.error) subscriptionInvoices = invoicesResult.data || [];
                 if (!creditLedgerResult.error) {
                     subscriptionCreditBalancePaise = (creditLedgerResult.data || []).reduce(
@@ -424,8 +493,38 @@ export const getBillingOverview = async (req: any, res: Response) => {
             console.error('[billing/overview] Failed to fetch subscription plan-change state:', subscriptionErr);
         }
 
-        const actualPlanId = getHighestRankedPlanId(orgData.plan_id, subscription?.plan_id, req.user?.user_metadata?.plan);
-        const currentPlan = actualPlanId ? plans.find((plan: any) => plan.id === actualPlanId) || null : null;
+        const subStatus = String(subscription?.status || subscription?.subscription_status || '').toLowerCase();
+        const isSubscriptionActive = Boolean(
+            subscription &&
+            (subStatus === '' || ['active', 'trial', 'prepaid', 'captured', 'trialing', 'authenticated'].includes(subStatus)) &&
+            (!subscription.expires_at || new Date(subscription.expires_at).getTime() > Date.now())
+        );
+        const actualPlanId = isSubscriptionActive ? normalizePlanId(subscription?.plan_id) : null;
+        let currentPlan = actualPlanId ? plans.find((plan: any) => plan.id === actualPlanId) || null : null;
+
+        if (actualPlanId && subscription?.plan_id) {
+            const { data: pricingRows } = await supabase
+                .from('pricing_plans')
+                .select('plan_name, plan_label')
+                .eq('is_active', true);
+            const subIds = parsePlanTokens(subscription.plan_id).map(t => t.toLowerCase());
+            const matchedPricing = (pricingRows || []).find((row: any) =>
+                subIds.includes(String(row.plan_name || '').toLowerCase())
+            );
+            const dynamicLabel = matchedPricing?.plan_label || subscription.plan_label;
+            if (dynamicLabel && currentPlan) {
+                currentPlan = { ...currentPlan, name: dynamicLabel };
+            }
+            if (dynamicLabel) {
+                subscription = { ...subscription, plan_label: dynamicLabel };
+            }
+        }
+
+        orgData.plan_id = actualPlanId;
+        orgData.plan_status = actualPlanId ? 'active' : 'inactive';
+        if (!actualPlanId) {
+            subscription = null;
+        }
 
         res.json({
             organization: orgData,
