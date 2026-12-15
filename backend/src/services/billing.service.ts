@@ -1,6 +1,6 @@
 import { supabase } from '../config/supabase.js';
 
-const PLAN_RANKS: Record<string, number> = {
+export const PLAN_RANKS: Record<string, number> = {
     free: 0,
     starter: 10,
     growth: 20,
@@ -13,7 +13,7 @@ const NON_WHATSAPP_PREFIXES = [
     'telegram', 'tg_', 'social', 'spstarter', 'spgrowth', 'slite', 'sgrowth', 'crm_'
 ];
 
-function parsePlanList(raw: any): string[] {
+export function parsePlanList(raw: any): string[] {
     if (!raw) return [];
     const s = String(raw).trim();
     if (!s) return [];
@@ -44,12 +44,14 @@ function isGlobalBundlePlan(value: string): boolean {
 
 function normalizeSingleWhatsappPlanId(raw: any): string | null {
     const value = String(raw || '').trim().toLowerCase();
-    if (!value || value === 'free' || value === 'free_trial' || value.includes('trial')) {
-        return value === 'free' || value.includes('trial') ? 'free' : null;
-    }
+    if (!value) return null;
 
     if (!isGlobalBundlePlan(value) && NON_WHATSAPP_PREFIXES.some(prefix => value.includes(prefix))) {
         return null;
+    }
+
+    if (value === 'free' || value === 'free_trial' || value.includes('trial')) {
+        return 'free';
     }
 
     if (value.includes('enterprise') || value.includes('enterprice') || value.includes('gap_scale') || value.includes('ultimate') || value.includes('gap_max')) return 'enterprise';

@@ -1,12 +1,14 @@
 import { Response } from 'express';
 import { supabase } from '../config/supabase.js';
+import { parsePlanList } from '../services/billing.service.js';
 import { 
     DEFAULT_WHATSAPP_RATE_CARD, 
     DEFAULT_BILLING_MARKET, 
     DEFAULT_BILLING_CURRENCY 
 } from '../utils/billing.js';
 
-const PLAN_RANKS: Record<string, number> = {
+export const PLAN_RANKS: Record<string, number> = {
+    free: 0,
     starter: 10,
     growth: 20,
     pro: 30,
@@ -20,24 +22,13 @@ const PLAN_PRICES: Record<string, { label: string; prices: Record<number, number
     pro: { label: 'Pro', prices: { 1: 349900, 12: 3499000 } },
 };
 
-function parsePlanTokens(planId: any): string[] {
-    if (!planId) return [];
-    const s = String(planId).trim();
-    if (!s) return [];
-    if (s.startsWith('[') && s.endsWith(']')) {
-        try {
-            const parsed = JSON.parse(s);
-            if (Array.isArray(parsed)) return parsed.map(v => String(v || '').trim()).filter(Boolean);
-        } catch {
-            // fall through
-        }
-    }
-    return [s];
+export function parsePlanTokens(planId: any): string[] {
+    return parsePlanList(planId);
 }
 
-function normalizeSinglePlanId(planId: any): string | null {
+export function normalizeSinglePlanId(planId: any): string | null {
     const value = String(planId || '').trim().toLowerCase();
-    if (!value || value === 'free' || value === 'free_trial') return null;
+    if (!value) return null;
 
     const isGlobalBundle =
         value.includes('enterprise') ||
@@ -57,6 +48,10 @@ function normalizeSinglePlanId(planId: any): string | null {
         );
     if (isOtherPlatformOnly) return null;
 
+    if (value === 'free' || value === 'free_trial' || value.includes('trial')) {
+        return 'free';
+    }
+
     const isWhatsApp = value.startsWith('whatsapp_') || value.startsWith('wa_') || value.startsWith('wp_') || ['starter', 'growth', 'pro', 'enterprise'].includes(value);
 
     if (isWhatsApp) {
@@ -69,23 +64,61 @@ function normalizeSinglePlanId(planId: any): string | null {
     if (value.includes('enterprise') || value.includes('enterprice') || value.includes('gap_scale') || value.includes('ultimate')) return 'enterprise';
     if (value.includes('gap_pro')) return 'pro';
     if (value.includes('core') || value.includes('growth') || value.includes('all_in_one') || value.includes('bundle') || value.includes('gap_max')) return 'growth';
-    return PLAN_RANKS[value] ? value : null;
+    return PLAN_RANKS[value] !== undefined ? value : null;
 }
 
-function normalizePlanId(planId: any): string | null {
+export function normalizePlanId(planId: any): string | null {
     const tokens = parsePlanTokens(planId);
     if (!tokens.length) return null;
     return tokens
         .map(normalizeSinglePlanId)
-        .filter((id): id is string => !!id && !!PLAN_RANKS[id])
+        .filter((id): id is string => !!id && PLAN_RANKS[id] !== undefined)
         .sort((a, b) => PLAN_RANKS[b] - PLAN_RANKS[a])[0] || null;
 }
 
-function getHighestRankedPlanId(...planIds: any[]): string | null {
+export function getHighestRankedPlanId(...planIds: any[]): string | null {
     return planIds
         .map(normalizePlanId)
-        .filter((planId): planId is string => !!planId && !!PLAN_RANKS[planId])
+        .filter((planId): planId is string => !!planId && PLAN_RANKS[planId] !== undefined)
         .sort((a, b) => PLAN_RANKS[b] - PLAN_RANKS[a])[0] || null;
+}
+
+export function resolveDynamicPlanLabel(params: {
+    actualPlanId: string;
+    rawSubscriptionPlanId?: any;
+    rawSubscriptionPlanLabel?: any;
+    pricingRows?: Array<{ plan_name?: string | null; plan_label?: string | null }>;
+}): string | null {
+    const rawTokens = parsePlanTokens(params.rawSubscriptionPlanId);
+    const matchingTokens = rawTokens
+        .filter((token) => normalizeSinglePlanId(token) === params.actualPlanId)
+        .map((token) => token.toLowerCase());
+    const lookupTokens = matchingTokens.length ? matchingTokens : rawTokens.map((token) => token.toLowerCase());
+
+    const matchedPricing = (params.pricingRows || []).find((row) =>
+        lookupTokens.includes(String(row.plan_name || '').trim().toLowerCase())
+    );
+    if (matchedPricing?.plan_label) return matchedPricing.plan_label;
+
+    const labelTokens = parsePlanTokens(params.rawSubscriptionPlanLabel);
+    if (labelTokens.length > 0) {
+        if (rawTokens.length === labelTokens.length) {
+            const winningIndex = rawTokens.findIndex((token) => normalizeSinglePlanId(token) === params.actualPlanId);
+            if (winningIndex >= 0 && labelTokens[winningIndex]) {
+                return labelTokens[winningIndex];
+            }
+        }
+        if (params.actualPlanId === 'free') {
+            const trialLabel = labelTokens.find((label) => /trial|free/i.test(label));
+            if (trialLabel) return trialLabel;
+        } else {
+            const paidLabel = labelTokens.find((label) => !/^free(\s+trial)?$/i.test(label));
+            if (paidLabel) return paidLabel;
+        }
+        return labelTokens[0];
+    }
+
+    return params.actualPlanId === 'free' ? 'Free Trial' : null;
 }
 
 function addMonths(date: Date, months: number): Date {
@@ -110,7 +143,7 @@ function getBillingInterval(interval: number): 'monthly' | 'yearly' {
     return interval >= 12 ? 'yearly' : 'monthly';
 }
 
-function calculateProration(params: {
+export function calculateProration(params: {
     currentPlanId: string;
     targetPlanId: string;
     interval: number;
@@ -119,13 +152,30 @@ function calculateProration(params: {
     periodEnd?: string | null;
 }) {
     const now = new Date();
+    const targetFullPricePaise = getPlanAmount(params.targetPlanId, params.interval);
+
+    // Free Trial / free tier upgrades always start a full new paid cycle with no partial-trial discount.
+    if (params.currentPlanId === 'free' || (PLAN_RANKS[params.currentPlanId] ?? 0) <= 0) {
+        const freshEnd = addMonths(now, params.interval);
+        return {
+            period_start: now.toISOString(),
+            period_end: freshEnd.toISOString(),
+            remaining_ratio: 1,
+            current_full_price_paise: 0,
+            target_full_price_paise: targetFullPricePaise,
+            unused_current_credit_paise: 0,
+            prorated_target_cost_paise: targetFullPricePaise,
+            total_payable_paise: targetFullPricePaise,
+            carry_forward_credit_paise: 0,
+        };
+    }
+
     const periodStart = toValidDate(params.periodStart) || now;
     const periodEnd = toValidDate(params.periodEnd) || addMonths(now, params.interval);
     const fullPeriodMs = Math.max(1, periodEnd.getTime() - periodStart.getTime());
     const remainingMs = Math.max(0, periodEnd.getTime() - now.getTime());
     const remainingRatio = Math.min(1, remainingMs / fullPeriodMs);
     const currentFullPricePaise = Number(params.currentPlanPricePaise || getPlanAmount(params.currentPlanId, params.interval));
-    const targetFullPricePaise = getPlanAmount(params.targetPlanId, params.interval);
     const unusedCurrentCreditPaise = Math.round(currentFullPricePaise * remainingRatio);
     const proratedTargetCostPaise = Math.round(targetFullPricePaise * remainingRatio);
 
@@ -507,11 +557,12 @@ export const getBillingOverview = async (req: any, res: Response) => {
                 .from('pricing_plans')
                 .select('plan_name, plan_label')
                 .eq('is_active', true);
-            const subIds = parsePlanTokens(subscription.plan_id).map(t => t.toLowerCase());
-            const matchedPricing = (pricingRows || []).find((row: any) =>
-                subIds.includes(String(row.plan_name || '').toLowerCase())
-            );
-            const dynamicLabel = matchedPricing?.plan_label || subscription.plan_label;
+            const dynamicLabel = resolveDynamicPlanLabel({
+                actualPlanId,
+                rawSubscriptionPlanId: subscription.plan_id,
+                rawSubscriptionPlanLabel: subscription.plan_label,
+                pricingRows: pricingRows || [],
+            });
             if (dynamicLabel && currentPlan) {
                 currentPlan = { ...currentPlan, name: dynamicLabel };
             }
@@ -521,7 +572,7 @@ export const getBillingOverview = async (req: any, res: Response) => {
         }
 
         orgData.plan_id = actualPlanId;
-        orgData.plan_status = actualPlanId ? 'active' : 'inactive';
+        orgData.plan_status = actualPlanId === 'free' ? 'trial' : (actualPlanId ? 'active' : 'inactive');
         if (!actualPlanId) {
             subscription = null;
         }
@@ -572,7 +623,7 @@ export const changeSubscriptionPlan = async (req: any, res: Response) => {
     try {
         if (!orgId) return res.status(400).json({ error: 'organization_id is required' });
         if (!userId) return res.status(401).json({ error: 'Authenticated user is required' });
-        if (!targetPlanId || !PLAN_RANKS[targetPlanId]) {
+        if (!targetPlanId || targetPlanId === 'free' || PLAN_RANKS[targetPlanId] === undefined) {
             return res.status(400).json({ error: 'Invalid target plan' });
         }
 

@@ -14,15 +14,18 @@ function resolvePlanName(plan) {
         try {
             const parsed = JSON.parse(raw)
             if (Array.isArray(parsed)) {
-                const resolved = parsed.map(resolvePlanName).filter(name => name !== 'Free Plan')
-                return resolved[0] || 'Free Plan'
+                const resolved = parsed.map(resolvePlanName)
+                const paid = resolved.find(name => name !== 'Free Plan' && name !== 'Free Trial')
+                if (paid) return paid
+                if (resolved.includes('Free Trial')) return 'Free Trial'
+                return 'Free Plan'
             }
         } catch {
             // fall through
         }
     }
     const p = raw.toLowerCase()
-    if (p === 'free' || p === 'free_trial' || p === 'whatsapp_free' || p === '' || p === 'free plan' || p === 'no active plan') return 'Free Plan'
+    if (p === 'free' || p === 'whatsapp_free' || p === '' || p === 'free plan' || p === 'no active plan') return 'Free Plan'
 
     const isGlobal =
         p.includes('enterprise') ||
@@ -41,6 +44,8 @@ function resolvePlanName(plan) {
             prefix => p.includes(prefix)
         )
     if (isOtherPlatformOnly) return 'Free Plan'
+
+    if (p === 'free_trial' || p === 'free trial' || p.includes('trial')) return 'Free Trial'
 
     // Preserve dynamic plan_label from pricing_plans when already human-readable
     if (!raw.includes('_') && !raw.startsWith('[')) {
@@ -92,8 +97,10 @@ export function AuthProvider({ children }) {
                         let resolvedPlan = isSubActive
                             ? (data.subscription.plan_label || data.subscription.plan_id || 'Free Plan')
                             : 'Free Plan';
-                        const resolvedStatus = isSubActive ? 'active' : 'expired';
                         resolvedPlan = resolvePlanName(resolvedPlan);
+                        const resolvedStatus = isSubActive
+                            ? (resolvedPlan === 'Free Trial' ? 'trial' : 'active')
+                            : 'expired';
                         console.log('[AUTH_DEBUG] Profile Resolved post-format:', resolvedPlan);
 
                         setUser(prev => prev ? {
@@ -152,7 +159,6 @@ export function AuthProvider({ children }) {
             const isSubActive = Boolean(
                 sub?.plan_id &&
                 sub.plan_id !== 'free' &&
-                sub.plan_id !== 'free_trial' &&
                 (subStatusStr === 'active' || subStatusStr === 'trial' || subStatusStr === 'prepaid' || subStatusStr === 'captured' || subStatusStr === 'trialing' || subStatusStr === '') &&
                 (!sub.expires_at || expiresAt > nowMs)
             );
@@ -161,20 +167,22 @@ export function AuthProvider({ children }) {
             let resolvedStatus = sub ? 'expired' : 'inactive';
 
             if (isAdminRole) {
-                resolvedPlan = pricingMap['gap_enterprice'] || pricingMap['gap_enterprise'] || 'GAP Enterprise';
+                resolvedPlan = resolvePlanName(pricingMap['gap_enterprice'] || pricingMap['gap_enterprise'] || 'GAP Enterprise');
                 resolvedStatus = 'active';
             } else if (isTesterRole) {
-                resolvedPlan = pricingMap['gap_core'] || 'GAP Core';
+                resolvedPlan = resolvePlanName(pricingMap['gap_core'] || 'GAP Core');
                 resolvedStatus = 'active';
             } else if (isSubActive) {
                 const pidLower = String(sub?.plan_id || '').trim().toLowerCase();
-                resolvedPlan = pricingMap[pidLower] || sub?.plan_label || sub?.plan_id || 'Free Plan';
-                resolvedStatus = 'active';
-            }
-
-            resolvedPlan = resolvePlanName(sub?.plan_id || resolvedPlan);
-            if (resolvedPlan === 'Free Plan') {
-                resolvedStatus = sub ? 'expired' : 'inactive';
+                const rawResolved = pricingMap[pidLower] || sub?.plan_label || sub?.plan_id || 'Free Plan';
+                resolvedPlan = resolvePlanName(rawResolved);
+                if (resolvedPlan === 'Free Trial') {
+                    resolvedStatus = 'trial';
+                } else if (resolvedPlan === 'Free Plan') {
+                    resolvedStatus = 'inactive';
+                } else {
+                    resolvedStatus = 'active';
+                }
             }
             setUser(prev => prev ? { ...prev, plan: resolvedPlan, subscription_status: resolvedStatus, subscription_checked: true } : null);
         } catch (err) {
@@ -218,10 +226,12 @@ export function AuthProvider({ children }) {
                     const expiresAt = data.subscription.expires_at ? new Date(data.subscription.expires_at).getTime() : 0
                     const isSubActive = (data.subscription.status === 'active' || data.subscription.status === 'trial') && (!data.subscription.expires_at || expiresAt > Date.now())
                     let resolvedPlan = isSubActive
-                        ? (data.subscription.plan_label || data.subscription.plan_id || 'GAP Max')
+                        ? (data.subscription.plan_label || data.subscription.plan_id || 'Free Plan')
                         : 'Free Plan'
-                    const resolvedStatus = isSubActive ? 'active' : (data.subscription ? 'expired' : 'inactive')
                     resolvedPlan = resolvePlanName(resolvedPlan)
+                    const resolvedStatus = isSubActive
+                        ? (resolvedPlan === 'Free Trial' ? 'trial' : 'active')
+                        : (data.subscription ? 'expired' : 'inactive')
                     console.log('[AUTH_DEBUG] Resolved post-format:', resolvedPlan);
 
                     setUser(prev => prev ? {

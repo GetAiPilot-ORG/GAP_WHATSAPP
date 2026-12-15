@@ -774,7 +774,9 @@ export default function Settings() {
                                         </div>
                                     ) : (() => {
                                         const planId = billingOverview?.organization?.plan_id || user?.plan;
-                                        const isActivePlan = (billingOverview?.organization?.plan_status === 'active' || user?.subscription_status === 'active') && !!planId;
+                                        const orgPlanStatus = billingOverview?.organization?.plan_status;
+                                        const isTrialPlan = orgPlanStatus === 'trial' || user?.subscription_status === 'trial';
+                                        const isActivePlan = (orgPlanStatus === 'active' || orgPlanStatus === 'trial' || user?.subscription_status === 'active' || user?.subscription_status === 'trial') && !!planId;
 
                                         return (
                                             <div className="relative bg-purple-50 overflow-hidden rounded-2xl border border-gray-200 bg-gradient-to-br from-white to-indigo-50/10 p-4 sm:p-6 shadow-sm transition-all duration-300 hover:shadow-md min-h-[220px] flex flex-col justify-between">
@@ -787,7 +789,7 @@ export default function Settings() {
                                                     <div className="flex items-center gap-2">
                                                         <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${isActivePlan ? 'bg-indigo-50 text-indigo-700 ring-indigo-700/10' : 'bg-gray-100 text-gray-650 ring-gray-500/10'}`}>
                                                             <Sparkles className="h-3 w-3" />
-                                                            {isActivePlan ? 'Active Plan' : 'Subscription Plan'}
+                                                            {isActivePlan ? (isTrialPlan ? 'Trial Active' : 'Active Plan') : 'Subscription Plan'}
                                                         </span>
                                                         {isActivePlan && endDate && (
                                                             <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${daysLeft < 5
