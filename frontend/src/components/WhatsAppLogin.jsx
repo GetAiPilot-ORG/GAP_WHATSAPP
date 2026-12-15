@@ -66,7 +66,10 @@ const WhatsAppLogin = ({ onAccountConnected }) => {
     }, [organizationId, sessionId]);
 
     useEffect(() => {
-        const storedSession = localStorage.getItem('whatsapp_session_id') || `session_${Math.random().toString(36).substr(2, 9)}`;
+        const rawStoredSession = localStorage.getItem('whatsapp_session_id');
+        const storedSession = (rawStoredSession && rawStoredSession !== 'dashboard_session')
+            ? rawStoredSession
+            : `session_${Math.random().toString(36).slice(2, 11)}`;
         localStorage.setItem('whatsapp_session_id', storedSession);
         setSessionId(storedSession);
         if (!socket.connected) {

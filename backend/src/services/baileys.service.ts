@@ -1,8 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import crypto from 'crypto';
 import { supabase } from '../config/supabase.js';
 import { io } from '../socket.js';
 import { storeMessage, upsertConversation } from './messages.service.js';
+import { dispatchClientWebhookEvent } from './clientWebhooks.service.js';
 import {
     sessions,
     latestQrBySession,
@@ -15,7 +17,10 @@ import {
     logger,
     GROUP_NAME_TTL_MS,
     classifyBaileysDisconnect,
+    findLiveBaileysSessionForAccount,
     markBaileysRuntimeStarted,
+    unwrapBaileysMessage,
+    createSerializedSaveCreds,
 } from './whatsapp.service.js';
 import { processFlowEngine } from './flows.service.js';
 import { applyReactionUpdate } from './messages.sender.js';
@@ -37,13 +42,16 @@ import {
     syncMissingLidsForOrg,
 } from './baileysContactSync.service.js';
 import { getBotAgentReply } from './ai.service.js';
+import { extractInteractiveReply, extractPlainTextFromStructuredReply } from './agentButtons.js';
 import { shouldRunBaileysBotAutomation } from '../utils/format.js';
 import { performAutoAssignment } from './assignment.service.js';
 import { sendPushNotificationToOrg } from './push.service.js';
 import { transcribeAudioBuffer } from './voice.service.js';
-import { setBotDebounce, clearBotDebounce, getBotLock, setBotLock } from './botDebounce.service.js';
+import { setBotDebounce, clearBotDebounce, getBotLock, setBotLock, bumpBotTurn, isCurrentBotTurn } from './botDebounce.service.js';
 
 const processedBaileysMessages = new Map<string, number>();
+const notifiedConnectedSessions = new Set<string>();
+const apiQrSessionOwners = new Map<string, { organizationId: string; createdAt: number }>();
 
 setInterval(() => {
     const cutoff = Date.now() - 15 * 60 * 1000;
@@ -104,9 +112,9 @@ async function markBaileysAccountStatus(
     phone: string | null | undefined,
     status: 'pending' | 'disconnected',
     connectionStatus: 'DISCONNECTED' | 'WARNING' = 'DISCONNECTED',
-) {
+): Promise<{ id: string; organization_id: string } | null> {
     const cleanPhone = String(phone || '').replace(/\D+/g, '');
-    if (!supabase || !cleanPhone) return;
+    if (!supabase || !cleanPhone) return null;
 
     const now = new Date().toISOString();
     const baseQuery = () => {
@@ -120,15 +128,19 @@ async function markBaileysAccountStatus(
             })
             .eq('phone_number_id', cleanPhone);
         if (orgId) q = q.eq('organization_id', orgId);
-        return q;
+        return q.select('id, organization_id').maybeSingle();
     };
 
-    const { error } = await baseQuery();
-    if (error && (error.message?.includes('column') || error.message?.includes('does not exist'))) {
+    const { data, error } = await baseQuery();
+    if (!error) return (data as any) || null;
+
+    if (error.message?.includes('column') || error.message?.includes('does not exist')) {
         let fallback = supabase.from('w_wa_accounts').update({ status }).eq('phone_number_id', cleanPhone);
         if (orgId) fallback = fallback.eq('organization_id', orgId);
-        await fallback;
+        const { data: fbData } = await fallback.select('id, organization_id').maybeSingle();
+        return (fbData as any) || null;
     }
+    return null;
 }
 
 async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: string | null = null) {
@@ -203,12 +215,8 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
         const { version, isLatest } = await fetchLatestBaileysVersion();
         console.log(`using WA v${version.join(".")}, isLatest: ${isLatest}`);
 
-        // Create a logger that's silent to avoid noise
-        // Using the logger imported from whatsapp.service.js
-
-        // Store messages for retry mechanism (fixes "Waiting for this message" issue)
-        const msgRetryCounterCache = new Map<string, number>();
-
+        // Let Baileys use its built-in NodeCache for msgRetryCounterCache (supports .del/.flushAll/TTL)
+        // and disable syncFullHistory to avoid flooding the Signal ratchet right after QR pairing.
         const sock = makeWASocket({
             version,
             auth: {
@@ -220,8 +228,8 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
             browser: Browsers.ubuntu('Chrome'),
             // Keep WebSocket alive across idle NAT/proxy intervals
             keepAliveIntervalMs: 30000,
-            // Enable history sync
-            syncFullHistory: true,
+            // Avoid full history sync burst on connect (prevents Bad MAC / Signal ratchet corruption)
+            syncFullHistory: false,
             // Needed to receive events for messages sent by this logged-in account
             emitOwnEvents: true,
             // QR will be handled via socket.emit to frontend
@@ -232,8 +240,6 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
             markOnlineOnConnect: true,
             // Generate high-quality link preview
             generateHighQualityLinkPreview: true,
-            // Retry message handling
-            msgRetryCounterCache: msgRetryCounterCache as any,
             // CRITICAL: This callback is called when a message needs to be resent
             getMessage: async (key) => {
                 // Try to get message from database if we stored it
@@ -257,7 +263,8 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
             logger,
         });
 
-        sock.ev.on("creds.update", saveCreds);
+        const serializedSaveCreds = createSerializedSaveCreds(saveCreds);
+        sock.ev.on("creds.update", serializedSaveCreds);
 
         // Keep a small cache for account id for this socket.
         let cachedWaAccountId: string | null = null;
@@ -454,6 +461,22 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                     const remoteJid = msg.key.remoteJid || "";
                     if (!remoteJid) continue;
 
+                    // Ignore status broadcast; keep groups and newsletters.
+                    if (remoteJid === 'status@broadcast') continue;
+
+                    // Unwrap content BEFORE deduplicating so undecrypted CIPHERTEXT stubs (e.g. Bad MAC before retry)
+                    // are never added to processedBaileysMessages and blocking the subsequent decrypted retry.
+                    const { content: unwrappedMessage, msgType } = unwrapBaileysMessage(msg.message);
+                    if (!msgType || !unwrappedMessage) {
+                        if (!isHistorySync) {
+                            const rawKeys = Object.keys(msg.message || {});
+                            console.warn(
+                                `⚠️ [Baileys] Skipping message with empty/undecrypted content: jid=${remoteJid} id=${msg.key.id || ''} stubType=${(msg as any)?.messageStubType ?? 'none'} rawKeys=${rawKeys.join(',') || 'none'}`
+                            );
+                        }
+                        continue;
+                    }
+
                     if (!isOutbound && msg.key?.id) {
                         const mid = msg.key.id;
                         if (processedBaileysMessages.has(mid)) continue;
@@ -472,11 +495,8 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                     }
 
                     if (!isHistorySync) {
-                        console.log(`   â†³ jid=${remoteJid} fromMe=${isOutbound} id=${msg.key.id || ''}`);
+                        console.log(`   â†³ jid=${remoteJid} fromMe=${isOutbound} id=${msg.key.id || ''} type=${msgType}`);
                     }
-
-                    // Ignore status broadcast; keep groups and newsletters.
-                    if (remoteJid === 'status@broadcast') continue;
 
                     const msgKeyAny = msg.key as any;
                     let identity = contactDirectory.resolveMessageIdentity({
@@ -495,16 +515,13 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                     const isNewsletter = identity.isNewsletter;
                     let contactWaId = identity.contactWaId;
 
-                    const msgType = Object.keys(msg.message || {})[0] || '';
-                    if (!msgType) continue;
-
                     let normalizedType: 'text' | 'image' | 'video' | 'audio' | 'document' | 'sticker' = 'text';
                     let captionText = '';
                     let previewText = '';
 
                     // Reactions must patch the target message, not render as a new bubble.
                     if (msgType === 'reactionMessage') {
-                        const reaction = (msg.message as any)?.reactionMessage;
+                        const reaction = (unwrappedMessage as any)?.reactionMessage;
                         const targetWaId = reaction?.key?.id || null;
                         const emoji = typeof reaction?.text === 'string' ? reaction.text.trim() : '';
                         const from = String((msg.key as any)?.participant || (msg as any)?.participant || contactWaId || 'unknown');
@@ -545,23 +562,23 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                     }
 
                     if (msgType === 'conversation') {
-                        captionText = msg.message?.conversation || '';
+                        captionText = unwrappedMessage?.conversation || '';
                         previewText = captionText;
                     } else if (msgType === 'extendedTextMessage') {
-                        captionText = msg.message?.extendedTextMessage?.text || '';
+                        captionText = unwrappedMessage?.extendedTextMessage?.text || '';
                         previewText = captionText;
                     } else if (msgType === 'imageMessage') {
                         normalizedType = 'image';
-                        captionText = msg.message?.imageMessage?.caption || '';
+                        captionText = unwrappedMessage?.imageMessage?.caption || '';
                         previewText = captionText || '[Image]';
                     } else if (msgType === 'videoMessage') {
                         normalizedType = 'video';
-                        captionText = msg.message?.videoMessage?.caption || '';
+                        captionText = unwrappedMessage?.videoMessage?.caption || '';
                         previewText = captionText || '[Video]';
                     } else if (msgType === 'documentMessage') {
                         normalizedType = 'document';
-                        const fileName = msg.message?.documentMessage?.fileName || '';
-                        const docCaption = (msg.message as any)?.documentMessage?.caption || '';
+                        const fileName = unwrappedMessage?.documentMessage?.fileName || '';
+                        const docCaption = (unwrappedMessage as any)?.documentMessage?.caption || '';
                         captionText = docCaption;
                         previewText = docCaption || fileName || '[Document]';
                     } else if (msgType === 'audioMessage') {
@@ -572,18 +589,67 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                         normalizedType = 'sticker';
                         captionText = '';
                         previewText = '[Sticker]';
+                    } else if (msgType === 'buttonsResponseMessage') {
+                        captionText =
+                            unwrappedMessage?.buttonsResponseMessage?.selectedDisplayText ||
+                            unwrappedMessage?.buttonsResponseMessage?.selectedButtonId ||
+                            '';
+                        previewText = captionText || '[Button Reply]';
+                    } else if (msgType === 'listResponseMessage') {
+                        captionText =
+                            unwrappedMessage?.listResponseMessage?.title ||
+                            unwrappedMessage?.listResponseMessage?.singleSelectReply?.selectedRowId ||
+                            '';
+                        previewText = captionText || '[List Reply]';
+                    } else if (msgType === 'templateButtonReplyMessage') {
+                        captionText =
+                            unwrappedMessage?.templateButtonReplyMessage?.selectedDisplayText ||
+                            unwrappedMessage?.templateButtonReplyMessage?.selectedId ||
+                            '';
+                        previewText = captionText || '[Template Reply]';
+                    } else if (msgType === 'interactiveResponseMessage') {
+                        const nativeParams = unwrappedMessage?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson;
+                        let parsedInteractive = '';
+                        if (typeof nativeParams === 'string') {
+                            try {
+                                const parsed = JSON.parse(nativeParams);
+                                parsedInteractive = parsed?.display_text || parsed?.id || '';
+                            } catch {
+                                parsedInteractive = '';
+                            }
+                        }
+                        captionText =
+                            unwrappedMessage?.interactiveResponseMessage?.body?.text ||
+                            parsedInteractive ||
+                            '';
+                        previewText = captionText || '[Interactive Reply]';
+                    } else if (msgType === 'locationMessage') {
+                        const loc = unwrappedMessage?.locationMessage;
+                        const locLabel = [loc?.name, loc?.address].filter(Boolean).join(' - ');
+                        const coords =
+                            loc?.degreesLatitude != null && loc?.degreesLongitude != null
+                                ? `${loc.degreesLatitude}, ${loc.degreesLongitude}`
+                                : '';
+                        captionText = locLabel ? `[Location] ${locLabel}${coords ? ` (${coords})` : ''}` : (coords ? `[Location] ${coords}` : '[Location]');
+                        previewText = captionText;
                     } else {
-                        // Unknown/unsupported message types: ignore instead of persisting provider keys like [stickerMessage]
+                        // Unknown/unsupported message types: ignore instead of persisting provider keys, but log for visibility
+                        if (!isHistorySync) {
+                            console.warn(`⚠️ [Baileys] Ignored unsupported msgType=${msgType} jid=${remoteJid} id=${msg.key.id || ''}`);
+                        }
                         continue;
                     }
 
                     const contextInfo =
-                        (msg.message as any)?.extendedTextMessage?.contextInfo ||
-                        (msg.message as any)?.imageMessage?.contextInfo ||
-                        (msg.message as any)?.videoMessage?.contextInfo ||
-                        (msg.message as any)?.documentMessage?.contextInfo ||
-                        (msg.message as any)?.audioMessage?.contextInfo ||
-                        (msg.message as any)?.stickerMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.extendedTextMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.imageMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.videoMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.documentMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.audioMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.stickerMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.buttonsResponseMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.listResponseMessage?.contextInfo ||
+                        (unwrappedMessage as any)?.locationMessage?.contextInfo ||
                         null;
                     const isForwarded = !!(contextInfo?.isForwarded || Number(contextInfo?.forwardingScore || 0) > 0);
 
@@ -676,7 +742,7 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                         forwarded: isForwarded,
                         forwarding_score: Number(contextInfo?.forwardingScore || 0) || 0,
                     };
-                    if (['image', 'video', 'document', 'audio', 'sticker'].includes(normalizedType) && msg.message) {
+                    if (['image', 'video', 'document', 'audio', 'sticker'].includes(normalizedType) && unwrappedMessage) {
                         try {
                             let inner: any = null;
                             let streamType: any = null;
@@ -684,27 +750,27 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                             let fileName = `${normalizedType}-${msg.key.id || crypto.randomUUID()}`;
 
                             if (msgType === 'imageMessage') {
-                                inner = msg.message.imageMessage;
+                                inner = unwrappedMessage.imageMessage;
                                 streamType = 'image';
                                 mimeType = inner?.mimetype || 'image/jpeg';
                                 fileName = `image-${msg.key.id || crypto.randomUUID()}.jpg`;
                             } else if (msgType === 'videoMessage') {
-                                inner = msg.message.videoMessage;
+                                inner = unwrappedMessage.videoMessage;
                                 streamType = 'video';
                                 mimeType = inner?.mimetype || 'video/mp4';
                                 fileName = `video-${msg.key.id || crypto.randomUUID()}.mp4`;
                             } else if (msgType === 'audioMessage') {
-                                inner = msg.message.audioMessage;
+                                inner = unwrappedMessage.audioMessage;
                                 streamType = 'audio';
                                 mimeType = inner?.mimetype || 'audio/ogg';
                                 fileName = `audio-${msg.key.id || crypto.randomUUID()}.ogg`;
                             } else if (msgType === 'documentMessage') {
-                                inner = msg.message.documentMessage;
+                                inner = unwrappedMessage.documentMessage;
                                 streamType = 'document';
                                 mimeType = inner?.mimetype || 'application/octet-stream';
                                 fileName = inner?.fileName || fileName;
                             } else if (msgType === 'stickerMessage') {
-                                inner = (msg.message as any).stickerMessage;
+                                inner = (unwrappedMessage as any).stickerMessage;
                                 streamType = 'sticker';
                                 mimeType = inner?.mimetype || 'image/webp';
                                 fileName = `sticker-${msg.key.id || crypto.randomUUID()}.webp`;
@@ -959,20 +1025,28 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                                     }
 
                                     clearBotDebounce(debounceKey);
+                                    const myTurn = bumpBotTurn(debounceKey);
 
                                     setBotDebounce(debounceKey, setTimeout(async () => {
                                         clearBotDebounce(debounceKey);
+                                        if (!isCurrentBotTurn(debounceKey, myTurn)) return;
                                         
                                         // Ensure sequential execution of AI generation for the same conversation
                                         let prevPromise = getBotLock(debounceKey);
                                         
                                         const nextPromise = prevPromise.then(async () => {
                                             try {
+                                                if (!isCurrentBotTurn(debounceKey, myTurn)) return;
                                                 const botResult = await getBotAgentReply({
                                                     organization_id: orgId,
                                                     conversation_id: conv.id,
                                                     text: captionText
                                                 });
+
+                                                if (!isCurrentBotTurn(debounceKey, myTurn)) {
+                                                    console.log(`🤖 [Baileys] Dropping superseded bot reply for conv ${conv.id} (turn ${myTurn})`);
+                                                    return;
+                                                }
 
                                                 if (botResult?.reply) {
                                                     console.log(`🤖 Bot "${botResult.agent?.name}" replying via Baileys to: "${captionText.substring(0, 50)}..."`);
@@ -980,23 +1054,18 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                                                     const isFallback = replyText.startsWith("[FALLBACK]");
                                                     replyText = replyText.replace("[FALLBACK]", "").trim();
 
-                                                    try {
-                                                        const trimmed = replyText.trim();
-                                                        const firstBrace = trimmed.indexOf("{");
-                                                        const lastBrace = trimmed.lastIndexOf("}");
-                                                        if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-                                                            const jsonCandidate = trimmed.substring(firstBrace, lastBrace + 1);
-                                                            const parsed = JSON.parse(jsonCandidate);
-                                                            if (parsed && typeof parsed === "object" && typeof parsed.text === "string") {
-                                                                replyText = parsed.text;
-                                                                // QR transport has no native URL CTA support. Preserve actions in its text fallback.
-                                                                if (Array.isArray(parsed.buttons)) {
-                                                                    replyText += parsed.buttons.map((button: any) => `\n${button.text || 'Open'}${button.url ? `: ${button.url}` : ''}`).join('');
-                                                                }
-                                                            }
+                                                    const extractedInteractive = extractInteractiveReply(replyText);
+                                                    if (extractedInteractive) {
+                                                        replyText = extractedInteractive.fullText;
+                                                        // QR transport has no native URL CTA support. Preserve actions in its text fallback.
+                                                        if (Array.isArray(extractedInteractive.buttons) && extractedInteractive.buttons.length > 0) {
+                                                            replyText += extractedInteractive.buttons
+                                                                .map((button) => `\n${button.text || 'Open'}${button.url ? `: ${button.url}` : ''}`)
+                                                                .join('');
                                                         }
-                                                    } catch (e) {
-                                                        // Keep original if parsing fails
+                                                    } else {
+                                                        const structuredFallback = extractPlainTextFromStructuredReply(replyText);
+                                                        if (structuredFallback) replyText = structuredFallback;
                                                     }
 
                                                     // Send the reply via Baileys
@@ -1174,12 +1243,30 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                         console.error("Failed to clear session:", e);
                     }
 
-                    await markBaileysAccountStatus(
+                    const updatedAccount = await markBaileysAccountStatus(
                         organization_id,
                         disconnectedPhone,
                         decision.reason === 'logged_out' ? 'disconnected' : 'pending',
                         'DISCONNECTED',
                     );
+                    notifiedConnectedSessions.delete(sessionId);
+                    const disconnectOrgId = updatedAccount?.organization_id || organization_id;
+                    if (disconnectOrgId) {
+                        dispatchClientWebhookEvent(
+                            disconnectOrgId,
+                            'account.disconnected',
+                            {
+                                wa_account_id: updatedAccount?.id || null,
+                                phone: disconnectedPhone,
+                                connection_type: 'qr',
+                                reason: decision.reason,
+                                status_code: statusCode || null,
+                                reconnect_required: true,
+                                disconnected_at: new Date().toISOString(),
+                            },
+                            { waAccountId: updatedAccount?.id || null },
+                        );
+                    }
 
                     socket?.emit?.('status', 'ready');
                     if (decision.reason === 'bad_session') {
@@ -1191,7 +1278,25 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
                 if (decision.action === 'stop_conflict') {
                     console.log("⚠️ Conflict detected (440). Another WhatsApp Web session might be active.");
                     reconnectAttempts.delete(sessionId);
-                    await markBaileysAccountStatus(organization_id, disconnectedPhone, 'pending', 'DISCONNECTED');
+                    const updatedAccount = await markBaileysAccountStatus(organization_id, disconnectedPhone, 'pending', 'DISCONNECTED');
+                    notifiedConnectedSessions.delete(sessionId);
+                    const conflictOrgId = updatedAccount?.organization_id || organization_id;
+                    if (conflictOrgId) {
+                        dispatchClientWebhookEvent(
+                            conflictOrgId,
+                            'account.disconnected',
+                            {
+                                wa_account_id: updatedAccount?.id || null,
+                                phone: disconnectedPhone,
+                                connection_type: 'qr',
+                                reason: decision.reason,
+                                status_code: statusCode || 440,
+                                reconnect_required: true,
+                                disconnected_at: new Date().toISOString(),
+                            },
+                            { waAccountId: updatedAccount?.id || null },
+                        );
+                    }
                     socket?.emit?.('status', 'disconnected');
                     socket?.emit?.('conflict_detected', { message: 'Another WhatsApp Web session is active. Close it and reconnect.' });
                     return;
@@ -1234,8 +1339,23 @@ async function setupBaileys(sessionId: string, socket: any, orgIdFromRequest: st
 
                 if (connectedAccount && orgId) {
                     try {
-                        await upsertBaileysWaAccount(orgId, connectedAccount);
+                        const upsertedAccountId = await upsertBaileysWaAccount(orgId, connectedAccount);
                         console.log(`✅ Upserted wa_account for ${connectedAccount}`);
+                        if (!notifiedConnectedSessions.has(sessionId)) {
+                            notifiedConnectedSessions.add(sessionId);
+                            dispatchClientWebhookEvent(
+                                orgId,
+                                'account.connected',
+                                {
+                                    wa_account_id: upsertedAccountId,
+                                    phone: connectedAccount,
+                                    connection_type: 'qr',
+                                    status: 'connected',
+                                    connected_at: new Date().toISOString(),
+                                },
+                                { waAccountId: upsertedAccountId },
+                            );
+                        }
                     } catch (err) {
                         console.error("Failed to upsert wa_account:", err);
                     }
@@ -1554,6 +1674,237 @@ io.on("connection", (socket) => {
     });
 });
 
+// --- Programmatic White-Label QR Helpers (Public API /api/v1/accounts/qr/*) ---
+
+function readPersistedSessionOrgId(sessionId: string): string | null {
+    try {
+        const orgFile = path.join('baileys_auth_info', sessionId, 'org_id.txt');
+        if (fs.existsSync(orgFile)) {
+            return fs.readFileSync(orgFile, 'utf8').trim() || null;
+        }
+    } catch {
+        // ignore read failures
+    }
+    return null;
+}
+
+export function isValidProgrammaticSessionId(sessionId: string): boolean {
+    return /^session_[A-Za-z0-9_-]{6,64}$/.test(String(sessionId || '').trim());
+}
+
+export async function startProgrammaticQrSession(
+    organizationId: string,
+    opts: { waitForQrMs?: number } = {},
+): Promise<{
+    session_id: string;
+    status: 'waiting_for_scan' | 'initializing' | 'connected';
+    qr: string | null;
+    qr_updated_at: string | null;
+    expires_in_seconds: number;
+}> {
+    const sessionId = `session_api_${crypto.randomBytes(8).toString('hex')}`;
+    const waitMs = Math.min(Math.max(Number(opts.waitForQrMs ?? 5000), 500), 12000);
+    apiQrSessionOwners.set(sessionId, { organizationId, createdAt: Date.now() });
+
+    let resolvedQr: string | null = null;
+    let qrResolver: ((qr: string) => void) | null = null;
+    const qrPromise = new Promise<string | null>((resolve) => {
+        qrResolver = (qr: string) => resolve(qr);
+        setTimeout(() => resolve(null), waitMs);
+    });
+
+    const headlessSocket = {
+        data: { organization_id: organizationId, qrRequestedSessions: new Set([sessionId]) },
+        emit: (event: string, payload: any) => {
+            if (event === 'qr' && typeof payload === 'string' && payload) {
+                resolvedQr = payload;
+                qrResolver?.(payload);
+                qrResolver = null;
+            }
+        },
+    };
+
+    // Start Baileys asynchronously while waiting briefly for the first QR frame
+    void setupBaileys(sessionId, headlessSocket, organizationId).catch((err) => {
+        console.error(`[Baileys API QR] setupBaileys failed for ${sessionId}:`, err?.message || err);
+    });
+
+    const firstQr = (await qrPromise) || resolvedQr || latestQrBySession.get(sessionId)?.qr || null;
+    const cached = latestQrBySession.get(sessionId);
+    const liveSock = sessions.get(sessionId);
+    if (liveSock?.user?.id) {
+        return {
+            session_id: sessionId,
+            status: 'connected',
+            qr: null,
+            qr_updated_at: null,
+            expires_in_seconds: 0,
+        };
+    }
+
+    return {
+        session_id: sessionId,
+        status: firstQr ? 'waiting_for_scan' : 'initializing',
+        qr: firstQr,
+        qr_updated_at: cached?.createdAt ? new Date(cached.createdAt).toISOString() : firstQr ? new Date().toISOString() : null,
+        expires_in_seconds: 60,
+    };
+}
+
+export async function getProgrammaticQrSessionStatus(
+    organizationId: string,
+    sessionId: string,
+): Promise<{
+    found: boolean;
+    session_id: string;
+    status?: 'connected' | 'waiting_for_scan' | 'initializing' | 'expired';
+    qr?: string | null;
+    qr_updated_at?: string | null;
+    phone?: string | null;
+    account_id?: string | null;
+}> {
+    if (!isValidProgrammaticSessionId(sessionId)) {
+        return { found: false, session_id: sessionId };
+    }
+
+    const ownerRecord = apiQrSessionOwners.get(sessionId);
+    const persistedOrg = ownerRecord?.organizationId || readPersistedSessionOrgId(sessionId);
+    if (!persistedOrg || persistedOrg !== organizationId) {
+        return { found: false, session_id: sessionId };
+    }
+
+    const liveSock = sessions.get(sessionId);
+    if (liveSock?.user?.id) {
+        const phone = String(liveSock.user.id).split(':')[0].split('@')[0].replace(/\D+/g, '') || null;
+        let accountId: string | null = null;
+        if (phone && supabase) {
+            const { data } = await supabase
+                .from('w_wa_accounts')
+                .select('id')
+                .eq('organization_id', organizationId)
+                .eq('phone_number_id', phone)
+                .maybeSingle();
+            accountId = data?.id || null;
+        }
+        return {
+            found: true,
+            session_id: sessionId,
+            status: 'connected',
+            qr: null,
+            qr_updated_at: null,
+            phone,
+            account_id: accountId,
+        };
+    }
+
+    const cachedQr = latestQrBySession.get(sessionId);
+    if (cachedQr?.qr && Date.now() - cachedQr.createdAt < 75_000) {
+        return {
+            found: true,
+            session_id: sessionId,
+            status: 'waiting_for_scan',
+            qr: cachedQr.qr,
+            qr_updated_at: new Date(cachedQr.createdAt).toISOString(),
+            phone: null,
+            account_id: null,
+        };
+    }
+
+    if (initializingSessions.has(sessionId) || (ownerRecord && Date.now() - ownerRecord.createdAt < 15_000)) {
+        return {
+            found: true,
+            session_id: sessionId,
+            status: 'initializing',
+            qr: null,
+            qr_updated_at: null,
+            phone: null,
+            account_id: null,
+        };
+    }
+
+    return {
+        found: true,
+        session_id: sessionId,
+        status: 'expired',
+        qr: null,
+        qr_updated_at: null,
+        phone: null,
+        account_id: null,
+    };
+}
+
+export async function disconnectProgrammaticQrAccount(
+    organizationId: string,
+    account: { id: string; phone_number_id?: string | null; display_phone_number?: string | null },
+): Promise<{ disconnected: boolean; session_id: string | null }> {
+    const live = findLiveBaileysSessionForAccount(account);
+    const sid = live.sessionId;
+    const phone =
+        String(live.phone || account.phone_number_id || account.display_phone_number || '').replace(/\D+/g, '') || null;
+
+    if (sid) {
+        initializingSessions.delete(sid);
+        reconnectAttempts.delete(sid);
+        latestQrBySession.delete(sid);
+        sessionPhoneMap.delete(sid);
+        notifiedConnectedSessions.delete(sid);
+        apiQrSessionOwners.delete(sid);
+
+        const sock = sessions.get(sid);
+        if (sock) {
+            try {
+                await sock.logout();
+            } catch {
+                // ignore logout errors when socket already closed
+            }
+            try {
+                sock.end(undefined);
+            } catch {
+                // ignore
+            }
+            sessions.delete(sid);
+        }
+
+        const sessionDir = path.join('baileys_auth_info', sid);
+        if (fs.existsSync(sessionDir)) {
+            setTimeout(() => {
+                try {
+                    fs.rmSync(sessionDir, { recursive: true, force: true });
+                } catch {
+                    // ignore cleanup failure
+                }
+            }, 300);
+        }
+    }
+
+    if (phone) {
+        await markBaileysAccountStatus(organizationId, phone, 'disconnected', 'DISCONNECTED');
+    } else if (supabase) {
+        await supabase
+            .from('w_wa_accounts')
+            .update({ status: 'disconnected' })
+            .eq('id', account.id)
+            .eq('organization_id', organizationId);
+    }
+
+    dispatchClientWebhookEvent(
+        organizationId,
+        'account.disconnected',
+        {
+            wa_account_id: account.id,
+            phone,
+            connection_type: 'qr',
+            reason: 'api_disconnect',
+            status_code: null,
+            reconnect_required: true,
+            disconnected_at: new Date().toISOString(),
+        },
+        { waAccountId: account.id },
+    );
+
+    return { disconnected: true, session_id: sid };
+}
+
 // --- Auto-Initialize existing sessions ---
 function autoInitializeSessions() {
     markBaileysRuntimeStarted();
@@ -1563,7 +1914,7 @@ function autoInitializeSessions() {
     try {
         const entries = fs.readdirSync(authDir, { withFileTypes: true });
         for (const entry of entries) {
-            if (entry.isDirectory() && entry.name.startsWith('session_')) {
+            if (entry.isDirectory() && (entry.name.startsWith('session_') || entry.name === 'dashboard_session')) {
                 const sessionId = entry.name;
                 const credsFile = path.join(authDir, sessionId, 'creds.json');
                 if (!fs.existsSync(credsFile)) {

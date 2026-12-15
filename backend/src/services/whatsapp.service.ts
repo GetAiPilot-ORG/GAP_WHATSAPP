@@ -3,7 +3,9 @@ import makeWASocket, {
     DisconnectReason,
     fetchLatestBaileysVersion,
     makeCacheableSignalKeyStore,
-    Browsers
+    Browsers,
+    getContentType,
+    extractMessageContent,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import * as fs from "fs";
@@ -133,6 +135,23 @@ export function classifyBaileysDisconnect(params: {
 
     // Genuine unrecoverable auth / crypto failures where credentials must be cleared
     const isLoggedOut = statusCode === DisconnectReason.loggedOut || statusCode === DisconnectReason.forbidden;
+    // WhatsApp <stream:error><ack/></stream:error> has no numeric code, so Baileys defaults it to 500 (badSession).
+    // Retry transient ack errors first before wiping credentials.
+    const isStreamAckError =
+        (statusCode === DisconnectReason.badSession || statusCode === 500) &&
+        /stream errored\s*\(ack\)/i.test(msg);
+
+    if (isStreamAckError && attempt < 3) {
+        const delayMs = Math.min(3000 * Math.pow(2, Math.max(0, attempt)), 15000);
+        return {
+            action: 'reconnect',
+            clearCredentials: false,
+            resetRetries: false,
+            delayMs,
+            reason: 'stream_ack_error',
+        };
+    }
+
     const isCorruptedSession =
         statusCode === DisconnectReason.badSession ||
         statusCode === DisconnectReason.multideviceMismatch ||
@@ -191,8 +210,77 @@ export function classifyBaileysDisconnect(params: {
     };
 }
 
-// Basic Pino logger for Baileys
-export const logger = pino({ level: 'silent' });
+// Pino logger for Baileys — keep error-level logging on so Signal decrypt / Bad MAC errors remain visible
+export const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL || 'error' });
+
+/**
+ * Unwraps nested Baileys message envelopes (ephemeralMessage / disappearing messages,
+ * viewOnceMessage / V2, documentWithCaptionMessage, editedMessage, deviceSentMessage, etc.)
+ * and resolves the true content type while ignoring metadata keys such as
+ * `messageContextInfo` and `senderKeyDistributionMessage`.
+ */
+export function unwrapBaileysMessage(rawMessage: any): {
+    content: any;
+    msgType: string;
+} {
+    if (!rawMessage || typeof rawMessage !== 'object') {
+        return { content: null, msgType: '' };
+    }
+
+    let current: any = rawMessage;
+    for (let depth = 0; depth < 6 && current && typeof current === 'object'; depth++) {
+        const next =
+            current.ephemeralMessage?.message ||
+            current.viewOnceMessage?.message ||
+            current.viewOnceMessageV2?.message ||
+            current.viewOnceMessageV2Extension?.message ||
+            current.documentWithCaptionMessage?.message ||
+            current.editedMessage?.message ||
+            current.deviceSentMessage?.message ||
+            current.associatedChildMessage?.message ||
+            null;
+        if (!next || typeof next !== 'object') break;
+        current = next;
+    }
+
+    if (current?.buttonsMessage || current?.templateMessage) {
+        const extracted = extractMessageContent(current);
+        if (extracted && typeof extracted === 'object') {
+            current = extracted;
+        }
+    }
+
+    const contentType = getContentType(current) || '';
+    if (contentType) {
+        return { content: current, msgType: contentType };
+    }
+
+    const fallbackKey =
+        Object.keys(current || {}).find(
+            (k) => k !== 'messageContextInfo' && k !== 'senderKeyDistributionMessage'
+        ) || '';
+
+    return { content: current, msgType: fallbackKey };
+}
+
+/**
+ * Serializes concurrent `creds.update` writes so overlapping saves never interleave creds.json.
+ */
+export function createSerializedSaveCreds(saveCreds: () => Promise<void>): () => Promise<void> {
+    let queue: Promise<void> = Promise.resolve();
+    return () => {
+        queue = queue
+            .catch(() => undefined)
+            .then(async () => {
+                try {
+                    await saveCreds();
+                } catch (err: any) {
+                    console.error('[Baileys] Failed to persist creds.json:', err?.message || err);
+                }
+            });
+        return queue;
+    };
+}
 
 /**
  * Initializes a new Baileys socket connection for a specific session ID.

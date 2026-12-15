@@ -282,13 +282,13 @@ export async function connectCallback(req: any, res: Response) {
                         fetchSignupMeta(`https://graph.facebook.com/${GRAPH_API_VERSION}/${currentWabaId}/message_templates?fields=id,name,language,status,category,components,quality_score,rejected_reason&limit=250`, {
                             headers: { Authorization: `Bearer ${finalToken}` }
                         })
-                        .then(res => res.json())
-                        .then(async (json) => {
-                            if (json?.data && Array.isArray(json.data)) {
-                                await bulkUpsertLocalTemplateSubmissions(targetOrgId, data[0].id, currentWabaId, json.data);
-                            }
-                        })
-                        .catch(tErr => console.warn('[ConnectCallback] Background template sync error:', tErr.message));
+                            .then(res => res.json())
+                            .then(async (json) => {
+                                if (json?.data && Array.isArray(json.data)) {
+                                    await bulkUpsertLocalTemplateSubmissions(targetOrgId, data[0].id, currentWabaId, json.data);
+                                }
+                            })
+                            .catch(tErr => console.warn('[ConnectCallback] Background template sync error:', tErr.message));
                     }
                 }
             } else {

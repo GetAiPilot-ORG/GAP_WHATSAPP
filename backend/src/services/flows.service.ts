@@ -2,6 +2,7 @@ import fs from 'fs';
 import { supabase } from '../config/supabase.js';
 import { isNonIndividualThreadContact, isUuid } from '../utils/format.js';
 import { getBotAgentReply } from './ai.service.js';
+import { extractInteractiveReply, extractPlainTextFromStructuredReply } from './agentButtons.js';
 import { encryptFormToken } from '../utils/crypto.js';
 import { fetchGoogleBusySlots, createGoogleCalendarEvent, deleteGoogleCalendarEvent, getValidAccessToken } from './googleCalendar.service.js';
 import crypto from 'crypto';
@@ -88,6 +89,26 @@ function processButtonConfig(
     url: btnUrl,
     phone: b.phone || undefined
   };
+}
+
+/**
+ * Resolves the effective input validation type for a `userInput` node.
+ * Respects any explicit `inputType`, and when `inputType` was left unset on a node
+ * whose `saveToField` is clearly a phone or email variable (e.g. `phone_number`,
+ * `mobile`, `contact_number`, `email`), automatically enforces phone/email validation.
+ */
+export function resolveFlowInputType(config: any): string {
+  const explicit = String(config?.inputType || "").trim().toLowerCase();
+  if (explicit) return explicit;
+
+  const field = String(config?.saveToField || "").trim().toLowerCase();
+  if (/^(?:.*_)?(?:phone|mobile|whatsapp|contact)(?:_?(?:no|num|number))?$/.test(field)) {
+    return "phone";
+  }
+  if (/^(?:.*_)?email(?:_?address)?$/.test(field)) {
+    return "email";
+  }
+  return "text";
 }
 
 export function validateFlowUserInput(
@@ -1154,8 +1175,14 @@ export async function processFlowEngine(
           const endISO = `${flowState.appointment_date}T${endRaw}:00`;
 
           // Fetch contact name/phone if available
-          let cName = flowState.name || "";
-          let cPhone = flowState.phone || "";
+          let cName = flowState.name || flowState.full_name || flowState.customer_name || "";
+          let cPhone =
+            flowState.phone ||
+            flowState.phone_number ||
+            flowState.mobile ||
+            flowState.mobile_number ||
+            flowState.contact_number ||
+            "";
           if (contact_id && (!cName || !cPhone)) {
             const { data: contactRow } = await supabase
               .from("w_contacts")
@@ -1236,7 +1263,7 @@ export async function processFlowEngine(
         }
       }
     } else if (currentNode?.type === "userInput") {
-      const inputType = String(currentNode.data?.config?.inputType || "text").toLowerCase();
+      const inputType = resolveFlowInputType(currentNode.data?.config);
       const validation = validateFlowUserInput(text, inputType);
 
       if (!validation.isValid) {
@@ -1754,21 +1781,11 @@ export async function processFlowEngine(
         activeNode.data?.label ||
         "";
       if (botResult?.reply) {
-        let replyText = botResult.reply;
-        try {
-          const trimmed = replyText.trim();
-          const firstBrace = trimmed.indexOf("{");
-          const lastBrace = trimmed.lastIndexOf("}");
-          if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-            const jsonCandidate = trimmed.substring(firstBrace, lastBrace + 1);
-            const parsed = JSON.parse(jsonCandidate);
-            if (parsed && typeof parsed === "object" && typeof parsed.text === "string") {
-              replyText = parsed.text;
-            }
-          }
-        } catch (e) {
-          // Keep original
-        }
+        const extracted = extractInteractiveReply(botResult.reply);
+        const replyText =
+          extracted?.fullText ||
+          extractPlainTextFromStructuredReply(botResult.reply) ||
+          botResult.reply;
         outputText.push(replyText);
       }
       else if (config.fallbackMessage)

@@ -1,3 +1,4 @@
+import InfoHelp from "../components/InfoHelp";
 import { useState, useMemo, useRef, useCallback, useEffect } from 'react'
 import {
     Copy, ExternalLink, Share2, CheckCircle2,
@@ -395,7 +396,7 @@ export default function WhatsAppLinkGenerator() {
                             </svg>
                         </div>
                         <div>
-                            <h1 className="text-xl sm:text-2xl font-bold text-gray-950">WhatsApp Link Generator</h1>
+                            <div className="flex flex-wrap items-center gap-2"><h1 className="text-xl sm:text-2xl font-bold text-gray-950">WhatsApp Link Generator</h1><InfoHelp tutorial="links" /></div>
                             <p className="text-sm text-gray-500 mt-1">Create optimized click-to-chat links with instant preview.</p>
                         </div>
                     </div>
