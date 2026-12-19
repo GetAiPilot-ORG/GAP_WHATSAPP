@@ -622,7 +622,7 @@ export default function Layout() {
 
     const isAgent = userRole === 'agent';
     const subStatus = user?.subscription_status || memberProfile?.subscription?.status || 'inactive';
-    const isSubActive = subStatus === 'active';
+    const isSubActive = subStatus === 'active' || subStatus === 'trial';
     const rawPlan = String(user?.plan || memberProfile?.subscription?.plan_label || memberProfile?.subscription?.plan_id || '').toLowerCase();
     const isFreePlan = rawPlan.includes('free') || subStatus === 'free' || subStatus === 'inactive' || !rawPlan || rawPlan === 'no active plan';
     const isWhatsAppPlan = rawPlan.includes('whatsapp') || rawPlan.includes('ultimate') || rawPlan.includes('ecosystem') || rawPlan.includes('all_in_one') || rawPlan.includes('bundle') || rawPlan.includes('starter') || rawPlan.includes('growth') || rawPlan.includes('pro') || rawPlan.includes('gap') || rawPlan.includes('max') || rawPlan.includes('core') || rawPlan.includes('trial') || rawPlan.includes('enterprise');
@@ -1230,7 +1230,9 @@ export default function Layout() {
                                 </div>
                             ) : (() => {
                                 const planId = profileBilling?.organization?.plan_id || user?.plan;
-                                const isActivePlan = (profileBilling?.organization?.plan_status === 'active' || user?.subscription_status === 'active') && !!planId;
+                                const orgPlanStatus = profileBilling?.organization?.plan_status;
+                                const isTrialPlan = orgPlanStatus === 'trial' || user?.subscription_status === 'trial';
+                                const isActivePlan = (orgPlanStatus === 'active' || orgPlanStatus === 'trial' || user?.subscription_status === 'active' || user?.subscription_status === 'trial') && !!planId;
                                 const endDate = profileBilling?.organization?.plan_end_date;
                                 const daysLeft = endDate ? getDaysRemaining(endDate) : null;
                                 const upgradeRecommend = planId ? getUpgradeRecommendation(planId) : null;
@@ -1242,7 +1244,7 @@ export default function Layout() {
                                                 <div className="flex items-center gap-1.5 flex-wrap">
                                                     <span className="text-[10px] font-bold tracking-wider text-neutral-400 uppercase">Subscription Plan</span>
                                                     <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${isActivePlan ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/10' : 'bg-neutral-100 text-neutral-600 ring-neutral-500/10'}`}>
-                                                        {isActivePlan ? 'Active' : 'No Plan'}
+                                                        {isActivePlan ? (isTrialPlan ? 'Trial Active' : 'Active') : 'No Plan'}
                                                     </span>
                                                     {isActivePlan && daysLeft !== null && (
                                                         <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${daysLeft < 5 ? 'bg-rose-50 text-rose-700 ring-rose-600/10 animate-pulse' : 'bg-indigo-50 text-indigo-700 ring-indigo-700/10'}`}>

@@ -11,15 +11,30 @@ const SELECTED_WA_ACCOUNT_KEY = 'selected_wa_account_id'
 export function WhatsAppAccountProvider({ children }) {
     const { session, apiCall } = useAuth()
     const [numberPlan, setNumberPlan] = useState(null)
+    const [numberPlanStatus, setNumberPlanStatus] = useState('loading')
     const refreshNumberPlan = useCallback(async () => {
-        if (!session?.access_token) { setNumberPlan(null); return }
+        if (!session?.access_token) {
+            setNumberPlan(null)
+            setNumberPlanStatus('loaded')
+            return
+        }
         try {
             const response = await apiCall(`${API_BASE}/billing/overview`)
-            if (response.ok) { const data = await response.json(); setNumberPlan(data.current_plan) }
-        } catch { /* Keep the last known plan during a temporary connection failure. */ }
+            if (response.ok) {
+                const data = await response.json()
+                setNumberPlan(data.current_plan || null)
+                setNumberPlanStatus('loaded')
+            } else {
+                setNumberPlanStatus(prev => (prev === 'loaded' ? 'loaded' : 'error'))
+            }
+        } catch {
+            /* Keep the last known plan during a temporary connection failure. */
+            setNumberPlanStatus(prev => (prev === 'loaded' ? 'loaded' : 'error'))
+        }
     }, [session?.access_token, apiCall])
     useEffect(() => {
         setNumberPlan(null)
+        setNumberPlanStatus('loading')
         refreshNumberPlan()
         window.addEventListener('focus', refreshNumberPlan)
         return () => window.removeEventListener('focus', refreshNumberPlan)
@@ -207,6 +222,7 @@ export function WhatsAppAccountProvider({ children }) {
     const value = useMemo(() => ({
         accounts,
         numberCapacity: getNumberCapacity(accounts, numberPlan),
+        numberPlanStatus,
         refreshNumberPlan,
         selectedAccount,
         selectedAccountId,
@@ -215,7 +231,7 @@ export function WhatsAppAccountProvider({ children }) {
         error,
         refetchAccounts: fetchAccounts,
         mergeConnectedAccounts,
-    }), [accounts, numberPlan, refreshNumberPlan, selectedAccount, selectedAccountId, handleSelectAccount, isLoading, error, fetchAccounts, mergeConnectedAccounts])
+    }), [accounts, numberPlan, numberPlanStatus, refreshNumberPlan, selectedAccount, selectedAccountId, handleSelectAccount, isLoading, error, fetchAccounts, mergeConnectedAccounts])
 
     return (
         <WhatsAppAccountContext.Provider value={value}>

@@ -52,7 +52,7 @@ function WhatsAppConnectContent() {
     const { session, apiCall, userRole } = useAuth()
     const canOffboard = ['owner', 'admin'].includes(userRole)
     const { alertDialog, confirmDialog } = useDialog()
-    const { accounts, numberCapacity, refreshNumberPlan, isLoading: loadingAccounts, error: accountsLoadError, refetchAccounts: fetchAccounts, mergeConnectedAccounts } = useWhatsAppAccounts()
+    const { accounts, numberCapacity, numberPlanStatus, refreshNumberPlan, isLoading: loadingAccounts, error: accountsLoadError, refetchAccounts: fetchAccounts, mergeConnectedAccounts } = useWhatsAppAccounts()
     const [recentCampaigns, setRecentCampaigns] = useState(null)
     useEffect(() => {
         let cancelled = false
@@ -269,6 +269,7 @@ function WhatsAppConnectContent() {
             }
             mergeConnectedAccounts(data.accounts)
             capturedMetaSessionRef.current = null
+            setConnectionSetupOpen(false)
             setEmbedStatus('saved')
             setEmbedError('')
             // Billing refresh must not hold up connection success.
@@ -405,10 +406,12 @@ function WhatsAppConnectContent() {
             const data = await res.json().catch(() => ({}))
             if (!res.ok) throw new Error(data.error || 'Failed to save account')
             setManualStatus('saved')
+            setConnectionSetupOpen(false)
             setManualCreds({ businessAccountId: '', accessToken: '' })
             setManualPhoneNumbers([])
             setManualSelectedPhoneId('')
             await fetchAccounts()
+            void fetchBilling().catch(() => {})
         } catch (err) {
             setManualError(err.message)
             setManualStatus('error')
@@ -423,7 +426,13 @@ function WhatsAppConnectContent() {
                 <div><div className="flex items-center gap-2"><h1 className="text-[22px] font-semibold text-gray-950">WhatsApp accounts</h1><InfoHelp tutorial="accounts" /></div>
                     <p className="mt-1 text-[13px] text-gray-600">Manage your connected numbers, readiness and messaging access.</p></div>
                 <div className="text-right text-sm text-gray-700"><p className="font-semibold">{numberCapacity?.planName}</p>
-                    <p>{numberCapacity?.limit === null ? 'Checking number allowance…' : `${numberCapacity.used} / ${numberCapacity.limit < 0 ? 'Unlimited' : numberCapacity.limit} numbers connected`}</p></div>
+                    <p>{numberCapacity?.limit !== null
+                        ? `${numberCapacity.used} / ${numberCapacity.limit < 0 ? 'Unlimited' : numberCapacity.limit} numbers connected`
+                        : numberPlanStatus === 'loading'
+                            ? 'Checking number allowance…'
+                            : numberPlanStatus === 'loaded'
+                                ? 'No active WhatsApp plan'
+                                : 'Number allowance unavailable'}</p></div>
             </header>
             {!loadingAccounts && !accountsLoadError && numberCapacity?.canConnect && accounts.length > 0 && <button type="button" aria-expanded={connectionSetupOpen} onClick={() => setConnectionSetupOpen(open => !open)} className="rounded-lg bg-[#0b74c9] px-4 py-2 text-sm font-semibold text-white hover:bg-[#095da1]">{connectionSetupOpen ? 'Hide connection setup' : 'Connect another number'}</button>}
             {!loadingAccounts && !accountsLoadError && numberCapacity?.limit !== null && !numberCapacity?.canConnect && <p className="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-600">Your plan’s number allowance is in use. Manage or reconnect your existing number below. <Link to="/billing" className="font-medium text-[#0b74c9] hover:underline">View plans</Link></p>}
@@ -431,7 +440,8 @@ function WhatsAppConnectContent() {
             {!showConnectionSetup && embedStatus === 'error' && <Notice tone="danger" title="Reconnect failed" text={embedError} />}
             {!showConnectionSetup && embedStatus === 'saved' && <Notice tone="success" title="Number reconnected" text="Your account has been refreshed." />}
             {loadingAccounts && <p role="status" className="p-4 text-sm text-gray-600">Loading your WhatsApp accounts…</p>}
-            {numberCapacity?.limit === null && !loadingAccounts && <p role="status" className="rounded-lg border border-gray-200 p-4 text-sm text-gray-600">Number allowance is unavailable. Refresh the page to retry; existing numbers can still be managed below.</p>}
+            {numberCapacity?.limit === null && !loadingAccounts && numberPlanStatus === 'loaded' && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Your Free Trial or WhatsApp plan is inactive or expired. Upgrade to connect a WhatsApp number. <Link to="/billing" className="font-semibold text-[#0b74c9] hover:underline">View plans</Link></p>}
+            {numberCapacity?.limit === null && !loadingAccounts && numberPlanStatus === 'error' && <p role="status" className="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-600">Number allowance is temporarily unavailable. <button type="button" onClick={refreshNumberPlan} className="font-medium text-[#0b74c9] hover:underline">Retry</button> — existing numbers can still be managed below.</p>}
             {showConnectionSetup && accounts.length === 0 && <>
             <section className="rounded-lg border border-[#b9dcfb] bg-[#eef7ff] p-4 sm:p-5">
                 <div className="inline-flex items-center rounded-full border border-[#b9dcfb] bg-white px-2 py-0.5 text-[10px] sm:text-xs font-semibold text-[#0064b7]">
@@ -557,59 +567,6 @@ function WhatsAppConnectContent() {
                             'Diagnostics batayega number send-ready hai ya kya pending hai.',
                         ]}
                     />
-                </section>
-            )}
-
-            {activeConnections.length > 0 && (
-                <section data-tour="connect-accounts" className="mb-6 mt-4 sm:mb-10 sm:mt-6">
-                    {/* Mobile Compact Status Row */}
-                    <div className="flex items-center justify-between gap-2.5 rounded-xl border border-emerald-100 bg-emerald-50/40 p-2.5 md:hidden mb-3">
-                        <div className="flex items-center gap-2 min-w-0">
-                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-600">
-                                <ShieldCheck className="h-4 w-4" />
-                            </span>
-                            <div className="min-w-0">
-                                <p className="text-xs font-bold text-gray-950">Live Status</p>
-                                <p className="text-[10px] text-emerald-700 font-semibold">{activeConnections.length} active connection{activeConnections.length > 1 ? 's' : ''}</p>
-                            </div>
-                        </div>
-                        <Link to="/billing" className="inline-flex shrink-0 h-7 items-center justify-center gap-1.5 rounded-full bg-white px-3 text-[10px] font-semibold text-gray-900 shadow-sm ring-1 ring-gray-200 hover:bg-gray-50">
-                            <Wallet className="h-3 w-3" />
-                            Recharge
-                        </Link>
-                    </div>
-
-                    {/* Desktop/Tablet Header */}
-                    <div className="hidden md:flex md:items-start md:justify-between md:mb-8">
-                        <div>
-                            <div className="inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-3 py-1.5 text-[11px] font-semibold text-gray-800">
-                                <ShieldCheck className="h-3.5 w-3.5" />
-                                Live Status
-                            </div>
-                            <h2 className="mt-4 text-[22px] font-semibold tracking-tight text-gray-950">Connected numbers</h2>
-                            <p className="mt-1 text-[15px] text-gray-500">Your connected numbers are ready for messaging, templates, and automations.</p>
-                        </div>
-                        <Link to="/billing" className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold text-gray-900 shadow-sm ring-1 ring-inset ring-gray-200 hover:bg-gray-50">
-                            <Wallet className="h-4 w-4" />
-                            Recharge wallet
-                        </Link>
-                    </div>
-                    <div className={`grid grid-cols-1 gap-3.5 sm:gap-6 ${activeConnections.length > 1 ? 'lg:grid-cols-2' : ''}`}>
-                        {activeConnections.map(account => (
-                            <AccountCard
-                                key={account.id}
-                                account={account}
-                                campaigns={recentCampaigns?.filter(campaign => String(campaign.wa_account_id) === String(account.id))}
-                                diagnostics={diagnostics[account.id]}
-                                loading={diagnosticsLoadingId === account.id}
-                                disconnecting={disconnectingId === account.id}
-                                onCheck={() => runAccountDiagnostics(account.id)}
-                                onReconnect={handleEmbeddedSignup}
-                                onDisconnect={canOffboard ? () => handleDeleteAccount(account.id) : null}
-                                canOffboard={canOffboard}
-                            />
-                        ))}
-                    </div>
                 </section>
             )}
 
@@ -871,7 +828,7 @@ function WhatsAppConnectContent() {
                     <h2 className="mt-2.5 sm:mt-4 text-base sm:text-lg font-semibold text-gray-950">QR session connection</h2>
                     <p className="mt-1 text-xs sm:text-sm leading-5 sm:leading-6 text-gray-600">Internal demo/testing ke liye QR use ho sakta hai. Production campaigns, approved templates, reliable delivery aur compliance ke liye official Cloud API hi recommended hai.</p>
                     <div className="mt-5">
-                        <WhatsAppLogin onAccountConnected={() => { setDiagnostics({}); fetchAccounts(); }} />
+                        <WhatsAppLogin onAccountConnected={() => { setDiagnostics({}); setConnectionSetupOpen(false); fetchAccounts(); void fetchBilling().catch(() => {}); }} />
                     </div>
                 </div>
             </section>
@@ -882,6 +839,59 @@ function WhatsAppConnectContent() {
                 <InfoBox title="What if I am not technical?" text="Recommended Meta signup button use karein. Manual token section ko ignore kar sakte hain unless support team specifically bole." />
             </section>
             </>}
+
+            {activeConnections.length > 0 && (
+                <section data-tour="connect-accounts" className="mb-6 mt-4 sm:mb-10 sm:mt-6">
+                    {/* Mobile Compact Status Row */}
+                    <div className="flex items-center justify-between gap-2.5 rounded-xl border border-emerald-100 bg-emerald-50/40 p-2.5 md:hidden mb-3">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-600">
+                                <ShieldCheck className="h-4 w-4" />
+                            </span>
+                            <div className="min-w-0">
+                                <p className="text-xs font-bold text-gray-950">Live Status</p>
+                                <p className="text-[10px] text-emerald-700 font-semibold">{activeConnections.length} active connection{activeConnections.length > 1 ? 's' : ''}</p>
+                            </div>
+                        </div>
+                        <Link to="/billing" className="inline-flex shrink-0 h-7 items-center justify-center gap-1.5 rounded-full bg-white px-3 text-[10px] font-semibold text-gray-900 shadow-sm ring-1 ring-gray-200 hover:bg-gray-50">
+                            <Wallet className="h-3 w-3" />
+                            Recharge
+                        </Link>
+                    </div>
+
+                    {/* Desktop/Tablet Header */}
+                    <div className="hidden md:flex md:items-start md:justify-between md:mb-8">
+                        <div>
+                            <div className="inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-3 py-1.5 text-[11px] font-semibold text-gray-800">
+                                <ShieldCheck className="h-3.5 w-3.5" />
+                                Live Status
+                            </div>
+                            <h2 className="mt-4 text-[22px] font-semibold tracking-tight text-gray-950">Connected numbers</h2>
+                            <p className="mt-1 text-[15px] text-gray-500">Your connected numbers are ready for messaging, templates, and automations.</p>
+                        </div>
+                        <Link to="/billing" className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold text-gray-900 shadow-sm ring-1 ring-inset ring-gray-200 hover:bg-gray-50">
+                            <Wallet className="h-4 w-4" />
+                            Recharge wallet
+                        </Link>
+                    </div>
+                    <div className={`grid grid-cols-1 gap-3.5 sm:gap-6 ${activeConnections.length > 1 ? 'lg:grid-cols-2' : ''}`}>
+                        {activeConnections.map(account => (
+                            <AccountCard
+                                key={account.id}
+                                account={account}
+                                campaigns={recentCampaigns?.filter(campaign => String(campaign.wa_account_id) === String(account.id))}
+                                diagnostics={diagnostics[account.id]}
+                                loading={diagnosticsLoadingId === account.id}
+                                disconnecting={disconnectingId === account.id}
+                                onCheck={() => runAccountDiagnostics(account.id)}
+                                onReconnect={handleEmbeddedSignup}
+                                onDisconnect={canOffboard ? () => handleDeleteAccount(account.id) : null}
+                                canOffboard={canOffboard}
+                            />
+                        ))}
+                    </div>
+                </section>
+            )}
             <WhatsAppMessagingGuideModal isOpen={isGuideModalOpen} onClose={() => setIsGuideModalOpen(false)} />
         </div>
     )

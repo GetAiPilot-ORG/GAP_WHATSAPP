@@ -441,6 +441,8 @@ export async function getMyProfile(req: any, res: Response) {
             return [s];
         };
 
+        const OTHER_PLATFORM_PREFIXES = ['calling', 'call_', 'voice', 'telecalling', 'telegram', 'tg_', 'social', 'spstarter', 'spgrowth', 'slite', 'sgrowth', 'crm_'];
+
         const isWhatsAppOrGlobalToken = (planIdRaw: any, planLabelRaw?: any): boolean => {
             const combined = `${planIdRaw || ''} ${planLabelRaw || ''}`.trim().toLowerCase();
             if (!combined || combined === 'free' || combined === 'free_trial') return false;
@@ -456,8 +458,7 @@ export async function getMyProfile(req: any, res: Response) {
                 combined.includes('ultimate');
             if (isGlobal) return true;
 
-            const isOtherPlatformOnly = ['calling', 'call_', 'voice', 'telecalling', 'telegram', 'tg_', 'social', 'spstarter', 'spgrowth', 'slite', 'sgrowth', 'crm_']
-                .some(prefix => combined.includes(prefix));
+            const isOtherPlatformOnly = OTHER_PLATFORM_PREFIXES.some(prefix => combined.includes(prefix));
             if (isOtherPlatformOnly) return false;
 
             return (
@@ -470,23 +471,45 @@ export async function getMyProfile(req: any, res: Response) {
             );
         };
 
+        const isFreeTrialToken = (planIdRaw: any, planLabelRaw?: any): boolean => {
+            const idLower = String(planIdRaw || '').trim().toLowerCase();
+            const combined = `${planIdRaw || ''} ${planLabelRaw || ''}`.trim().toLowerCase();
+            if (!combined) return false;
+            if (OTHER_PLATFORM_PREFIXES.some(prefix => combined.includes(prefix))) return false;
+            return idLower === 'free_trial' || idLower === 'free' || combined.includes('trial');
+        };
+
         const filterWhatsAppSubscription = (sub: any) => {
             if (!sub) return null;
             const ids = parsePlanTokens(sub.plan_id);
             const labels = parsePlanTokens(sub.plan_label);
             if (!ids.length) {
-                return isWhatsAppOrGlobalToken(sub.plan_id, sub.plan_label) ? sub : null;
+                if (isWhatsAppOrGlobalToken(sub.plan_id, sub.plan_label)) return sub;
+                if (isFreeTrialToken(sub.plan_id, sub.plan_label)) {
+                    return { ...sub, plan_id: 'free_trial', plan_label: sub.plan_label || 'Free Trial' };
+                }
+                return null;
             }
             const eligibleIndices = ids
                 .map((id, idx) => (isWhatsAppOrGlobalToken(id, labels[idx]) ? idx : -1))
                 .filter(idx => idx !== -1);
-            if (!eligibleIndices.length) return null;
-            const bestIdx = eligibleIndices[0];
-            return {
-                ...sub,
-                plan_id: eligibleIndices.length === 1 ? ids[bestIdx] : JSON.stringify(eligibleIndices.map(i => ids[i])),
-                plan_label: eligibleIndices.length === 1 ? (labels[bestIdx] || ids[bestIdx]) : JSON.stringify(eligibleIndices.map(i => labels[i] || ids[i])),
-            };
+            if (eligibleIndices.length) {
+                const bestIdx = eligibleIndices[0];
+                return {
+                    ...sub,
+                    plan_id: eligibleIndices.length === 1 ? ids[bestIdx] : JSON.stringify(eligibleIndices.map(i => ids[i])),
+                    plan_label: eligibleIndices.length === 1 ? (labels[bestIdx] || ids[bestIdx]) : JSON.stringify(eligibleIndices.map(i => labels[i] || ids[i])),
+                };
+            }
+            const trialIdx = ids.findIndex((id, idx) => isFreeTrialToken(id, labels[idx]));
+            if (trialIdx !== -1) {
+                return {
+                    ...sub,
+                    plan_id: ids[trialIdx],
+                    plan_label: labels[trialIdx] || 'Free Trial',
+                };
+            }
+            return null;
         };
 
         let subscription: any = null;
