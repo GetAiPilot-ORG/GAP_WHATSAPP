@@ -362,12 +362,14 @@ export async function sendMessage(req: any, res: Response) {
         if (dispatchResult.storedMessageId) {
             convUpdate.last_human_message_id = dispatchResult.storedMessageId;
         }
-        await supabase
+        const { error: convUpdateErr } = await supabase
             .from('w_conversations')
             .update(convUpdate)
             .eq('id', conv.id)
-            .eq('organization_id', orgId)
-            .catch((err: any) => console.error('[Messages] Failed to update conversation handoff status:', err));
+            .eq('organization_id', orgId);
+        if (convUpdateErr) {
+            console.error('[Messages] Failed to update conversation handoff status:', convUpdateErr);
+        }
 
         res.json({
             success: true,
@@ -582,12 +584,14 @@ export async function sendMediaMessage(req: any, res: Response) {
         if (dispatchResult.storedMessageId) {
             convUpdate.last_human_message_id = dispatchResult.storedMessageId;
         }
-        await supabase
+        const { error: convUpdateErr } = await supabase
             .from('w_conversations')
             .update(convUpdate)
             .eq('id', conv.id)
-            .eq('organization_id', orgId)
-            .catch((err: any) => console.error('[Messages] Failed to update conversation handoff status:', err));
+            .eq('organization_id', orgId);
+        if (convUpdateErr) {
+            console.error('[Messages] Failed to update conversation handoff status:', convUpdateErr);
+        }
 
         res.json({
             success: true,
