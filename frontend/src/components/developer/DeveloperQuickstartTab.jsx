@@ -18,10 +18,10 @@ import clsx from 'clsx';
 import { toast } from 'sonner';
 
 const METHOD_BADGE = {
-  GET: 'bg-[#E7F8EE] text-[#075E54] border-[#25D366]/30',
-  POST: 'bg-[#128C7E] text-white border-[#128C7E]',
-  PATCH: 'bg-amber-50 text-amber-800 border-amber-200',
-  DELETE: 'bg-red-50 text-red-700 border-red-200',
+  GET: 'border-emerald-200/80 bg-emerald-50 text-emerald-800',
+  POST: 'border-[#0070d1] bg-[#0070d1] text-white',
+  PATCH: 'border-amber-200/80 bg-amber-50 text-amber-800',
+  DELETE: 'border-rose-200/80 bg-rose-50 text-rose-700',
 };
 
 function CopyCodeBlock({ title, subtitle, code, badge }) {
@@ -39,29 +39,29 @@ function CopyCodeBlock({ title, subtitle, code, badge }) {
   };
 
   return (
-    <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 bg-gray-50/80 px-4 py-2.5">
+    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-2.5">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h4 className="text-xs font-semibold text-gray-900">{title}</h4>
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="text-xs font-semibold text-slate-900">{title}</h4>
             {badge ? (
-              <span className="rounded-full bg-[#E7F8EE] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#075E54]">
+              <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700">
                 {badge}
               </span>
             ) : null}
           </div>
-          {subtitle ? <p className="mt-0.5 text-[11px] text-gray-500">{subtitle}</p> : null}
+          {subtitle ? <p className="mt-0.5 text-[11px] text-slate-500">{subtitle}</p> : null}
         </div>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-[11px] font-medium text-gray-700 hover:bg-gray-50"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
         >
-          {copied ? <Check className="h-3 w-3 text-[#128C7E]" /> : <Copy className="h-3 w-3" />}
+          {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3 text-slate-500" />}
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="overflow-x-auto bg-gray-950 p-4 font-mono text-[11.5px] leading-relaxed text-gray-100">
+      <pre className="overflow-x-auto bg-[#0b1120] p-4 font-mono text-[12px] leading-relaxed text-slate-100">
         <code>{code}</code>
       </pre>
     </div>
@@ -166,7 +166,6 @@ print(resp.status_code, resp.json())`,
     };
   }
 
-  // Default: cURL
   return {
     verify: `curl -i -H "Authorization: Bearer YOUR_API_KEY" \\
   "${apiV1Base}/me"`,
@@ -387,7 +386,6 @@ export default function DeveloperQuickstartTab({ apiV1Base, waAccounts = [] }) {
     return ready?.id || waAccounts[0]?.id || '';
   });
 
-  // Reference filters
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedKey, setExpandedKey] = useState('POST /messages');
@@ -403,7 +401,16 @@ export default function DeveloperQuickstartTab({ apiV1Base, waAccounts = [] }) {
     [apiV1Base, activeAccountId],
   );
 
-  const categories = ['All', 'Auth', 'Accounts & QR', 'Messages & Media', 'Templates', 'Conversations', 'Contacts', 'Webhooks'];
+  const categories = [
+    'All',
+    'Auth',
+    'Accounts & QR',
+    'Messages & Media',
+    'Templates',
+    'Conversations',
+    'Contacts',
+    'Webhooks',
+  ];
 
   const filteredEndpoints = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -491,9 +498,9 @@ export function verifyWebhookSignature(rawBody, reqHeaders, signingSecret) {
 
   return (
     <div className="space-y-5">
-      {/* Top Sub-Navigation + Language & Account Controls */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-gray-200 bg-white p-3.5 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap gap-1.5">
+      {/* Sub-navigation & Snippet Controls */}
+      <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-2.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap gap-1">
           {[
             { id: 'quickstart', label: 'Quickstart', icon: Terminal },
             { id: 'reference', label: `API Reference (${endpoints.length})`, icon: Code2 },
@@ -508,10 +515,10 @@ export function verifyWebhookSignature(rawBody, reqHeaders, signingSecret) {
                 type="button"
                 onClick={() => setSection(item.id)}
                 className={clsx(
-                  'inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition',
+                  'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
                   active
-                    ? 'bg-[#E7F8EE] text-[#075E54]'
-                    : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
+                    ? 'bg-[#eef7ff] text-[#0064b7] ring-1 ring-[#cfe5fb]'
+                    : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900',
                 )}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -523,12 +530,12 @@ export function verifyWebhookSignature(rawBody, reqHeaders, signingSecret) {
 
         <div className="flex flex-wrap items-center gap-2">
           {waAccounts.length > 0 ? (
-            <div className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50/70 px-2.5 py-1 text-xs">
-              <Smartphone className="h-3.5 w-3.5 text-[#128C7E]" />
+            <div className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+              <Smartphone className="h-3.5 w-3.5 text-slate-500" />
               <select
                 value={activeAccountId}
                 onChange={(e) => setSelectedAccountId(e.target.value)}
-                className="bg-transparent text-xs font-medium text-gray-800 outline-none"
+                className="bg-transparent text-xs font-medium text-slate-800 outline-none"
                 title="Auto-fill wa_account_id in snippets"
               >
                 {waAccounts.map((acc) => (
@@ -540,7 +547,7 @@ export function verifyWebhookSignature(rawBody, reqHeaders, signingSecret) {
             </div>
           ) : null}
 
-          <div className="inline-flex rounded-xl border border-gray-200 bg-gray-50 p-0.5 text-[11px] font-semibold">
+          <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-medium">
             {[
               { id: 'curl', label: 'cURL' },
               { id: 'node', label: 'Node.js' },
@@ -551,9 +558,9 @@ export function verifyWebhookSignature(rawBody, reqHeaders, signingSecret) {
                 type="button"
                 onClick={() => setLang(l.id)}
                 className={clsx(
-                  'rounded-lg px-2.5 py-1 transition',
+                  'rounded px-2.5 py-1 transition-colors',
                   lang === l.id
-                    ? 'bg-[#128C7E] text-white shadow-sm'
+                    ? 'bg-[#0070d1] text-white'
                     : 'text-gray-600 hover:text-gray-900',
                 )}
               >
@@ -567,44 +574,43 @@ export function verifyWebhookSignature(rawBody, reqHeaders, signingSecret) {
       {/* SECTION 1: QUICKSTART */}
       {section === 'quickstart' ? (
         <div className="space-y-4">
-          {/* 2 Real-World Gotchas Callout */}
-          <div className="grid gap-3 md:grid-cols-2">
-            <div className="flex items-start gap-2.5 rounded-xl border border-[#25D366]/35 bg-[#F4FBF6] p-3.5 text-xs">
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#128C7E]" />
+          <div className="grid divide-y divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-white md:grid-cols-2 md:divide-x md:divide-y-0">
+            <div className="flex items-start gap-3 p-4 text-xs">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
               <div>
-                <p className="font-semibold text-[#075E54]">WhatsApp 24-Hour Reply Window</p>
-                <p className="mt-0.5 text-gray-600">
-                  Free-form <code className="font-mono text-[11px]">POST /messages</code> delivers when the customer replied in the last 24h (or on QR accounts). Outside 24h on Meta Cloud, use <code className="font-mono text-[11px]">POST /messages/template</code>.
+                <p className="font-semibold text-slate-900">WhatsApp 24-Hour Reply Window</p>
+                <p className="mt-1 leading-relaxed text-slate-600">
+                  Free-form <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-800">POST /messages</code> delivers when the customer replied in the last 24h (or on QR accounts). Outside 24h on Meta Cloud, use <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-800">POST /messages/template</code>.
                 </p>
               </div>
             </div>
-            <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs">
+            <div className="flex items-start gap-3 p-4 text-xs">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
               <div>
-                <p className="font-semibold text-amber-900">Idempotency-Key Best Practice</p>
-                <p className="mt-0.5 text-amber-800">
-                  Generate a <strong>fresh unique key</strong> for each new message (e.g. order ID or UUID). Reuse the same key <strong>only</strong> when retrying a timed-out request so we replay instead of double-sending.
+                <p className="font-semibold text-slate-900">Idempotency-Key Best Practice</p>
+                <p className="mt-1 leading-relaxed text-slate-600">
+                  Generate a <strong className="font-semibold text-slate-800">fresh unique key</strong> for each new message (e.g. order ID or UUID). Reuse the same key <strong className="font-semibold text-slate-800">only</strong> when retrying a timed-out request so we replay instead of double-sending.
                 </p>
               </div>
             </div>
           </div>
 
           <CopyCodeBlock
-            title="Step 1 — Verify Your API Key"
+            title="Verify your API key"
             subtitle="Confirms Bearer authentication, granted scopes, and per-minute rate limit"
             badge="GET /me"
             code={snippets.verify}
           />
 
           <CopyCodeBlock
-            title="Step 2 — Send a WhatsApp Message"
+            title="Send a WhatsApp message"
             subtitle="Requires messages:send scope — auto-filled with your selected WhatsApp account"
             badge="POST /messages"
             code={snippets.sendMessage}
           />
 
           <CopyCodeBlock
-            title="Step 3 — Send an Approved Template (Outside 24h Window)"
+            title="Send an approved template (outside 24h window)"
             subtitle="Requires templates:send scope — works on Meta Cloud API accounts"
             badge="POST /messages/template"
             code={snippets.sendTemplate}
@@ -623,10 +629,10 @@ export function verifyWebhookSignature(rawBody, reqHeaders, signingSecret) {
                   type="button"
                   onClick={() => setCategoryFilter(cat)}
                   className={clsx(
-                    'rounded-full border px-3 py-1 text-[11px] font-semibold transition',
+                    'rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors',
                     categoryFilter === cat
-                      ? 'border-[#128C7E] bg-[#E7F8EE] text-[#075E54]'
-                      : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50',
+                      ? 'border-[#0070d1] bg-[#eef7ff] text-[#0064b7]'
+                      : 'border-[#e8edf3] bg-white text-gray-600 hover:bg-gray-50 hover:text-gray-900',
                   )}
                 >
                   {cat}
@@ -635,18 +641,18 @@ export function verifyWebhookSignature(rawBody, reqHeaders, signingSecret) {
             </div>
 
             <div className="relative w-full sm:w-64">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-gray-400" />
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
               <input
                 type="text"
                 placeholder="Filter endpoints or scopes..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full rounded-xl border border-gray-200 bg-white py-2 pl-8 pr-3 text-xs text-gray-900 outline-none focus:border-[#128C7E]"
+                className="w-full rounded-md border border-[#e8edf3] bg-white py-2 pl-8 pr-3 text-xs text-gray-900 placeholder:text-gray-400 outline-none transition focus:border-[#0070d1] focus:ring-2 focus:ring-[#0070d1]/10"
               />
             </div>
           </div>
 
-          <div className="divide-y divide-gray-100 overflow-hidden rounded-2xl border border-gray-200 bg-white">
+          <div className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-200 bg-white">
             {filteredEndpoints.map((ep) => {
               const rowKey = `${ep.method} ${ep.path}`;
               const isOpen = expandedKey === rowKey;
@@ -655,52 +661,57 @@ export function verifyWebhookSignature(rawBody, reqHeaders, signingSecret) {
                   <button
                     type="button"
                     onClick={() => setExpandedKey(isOpen ? '' : rowKey)}
-                    className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-3 text-left transition hover:bg-gray-50/70"
+                    className={clsx(
+                      'flex w-full flex-wrap items-center justify-between gap-2 px-4 py-3 text-left transition-colors',
+                      isOpen ? 'bg-slate-50/80' : 'hover:bg-slate-50/60',
+                    )}
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-2.5">
                       {isOpen ? (
-                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#128C7E]" />
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#0070d1]" />
                       ) : (
                         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-gray-400" />
                       )}
                       <span
                         className={clsx(
-                          'inline-flex w-14 shrink-0 justify-center rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold',
+                          'inline-flex w-14 shrink-0 justify-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold',
                           METHOD_BADGE[ep.method] || METHOD_BADGE.GET,
                         )}
                       >
                         {ep.method}
                       </span>
-                      <code className="truncate font-mono text-xs font-semibold text-gray-900">
+                      <code className="truncate font-mono text-xs font-medium text-slate-900">
                         /api/v1{ep.path}
                       </code>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="hidden text-xs text-gray-500 md:inline">{ep.desc}</span>
-                      <span className="rounded bg-gray-100 px-2 py-0.5 font-mono text-[10px] font-medium text-gray-700">
+                    <div className="flex items-center gap-3">
+                      <span className="hidden max-w-md truncate text-xs text-slate-500 md:inline">
+                        {ep.desc}
+                      </span>
+                      <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-700">
                         {ep.scope}
                       </span>
                     </div>
                   </button>
 
                   {isOpen ? (
-                    <div className="space-y-3 border-t border-gray-100 bg-gray-50/50 px-5 py-4">
-                      <p className="text-xs text-gray-700">{ep.desc}</p>
+                    <div className="space-y-3 border-t border-slate-100 bg-slate-50/50 px-5 py-4">
+                      <p className="text-xs leading-relaxed text-slate-700">{ep.desc}</p>
                       <div className="grid gap-3 lg:grid-cols-2">
                         {ep.requestBody ? (
-                          <CopyCodeBlock title="Request Body (JSON)" code={ep.requestBody} />
+                          <CopyCodeBlock title="Request body (JSON)" code={ep.requestBody} />
                         ) : null}
-                        <CopyCodeBlock title="Example Response" code={ep.response} />
+                        <CopyCodeBlock title="Example response" code={ep.response} />
                       </div>
-                      <CopyCodeBlock title="cURL Example" code={ep.curl} />
+                      <CopyCodeBlock title="cURL example" code={ep.curl} />
                     </div>
                   ) : null}
                 </div>
               );
             })}
             {filteredEndpoints.length === 0 ? (
-              <div className="py-10 text-center text-xs text-gray-500">
-                No endpoints match "{searchQuery}".
+              <div className="py-10 text-center text-xs text-slate-500">
+                No endpoints match &ldquo;{searchQuery}&rdquo;.
               </div>
             ) : null}
           </div>
@@ -710,15 +721,26 @@ export function verifyWebhookSignature(rawBody, reqHeaders, signingSecret) {
       {/* SECTION 3: WEBHOOKS & LIVE SYNC */}
       {section === 'webhooks' ? (
         <div className="space-y-4">
-          <div className="rounded-2xl border border-gray-200 bg-white p-5">
-            <div className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-              <BookOpen className="h-4 w-4 text-[#128C7E]" />
-              Supported Real-Time Events (8)
+          <div className="rounded-lg border border-slate-200 bg-white p-5">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <BookOpen className="h-4 w-4 text-slate-600" />
+              Supported real-time events
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-600">
+                8
+              </span>
             </div>
-            <p className="mt-1 text-xs text-gray-500">
-              Every delivery is signed with HMAC-SHA256 in both <code className="rounded bg-gray-100 px-1 py-0.5 font-mono text-[11px]">X-Webhook-Signature</code> (neutral white-label) and <code className="rounded bg-gray-100 px-1 py-0.5 font-mono text-[11px]">X-GAP-Signature</code>, with automatic exponential-backoff retries.
+            <p className="mt-1.5 max-w-3xl text-xs leading-relaxed text-slate-600">
+              Every delivery is signed with HMAC-SHA256 in both{' '}
+              <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-800">
+                X-Webhook-Signature
+              </code>{' '}
+              (neutral white-label) and{' '}
+              <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-800">
+                X-GAP-Signature
+              </code>
+              , with automatic exponential-backoff retries.
             </p>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            <div className="mt-4 grid gap-px overflow-hidden rounded-md border border-slate-200 bg-slate-200 sm:grid-cols-2">
               {[
                 ['message.received', 'Customer WhatsApp message (includes contact_phone & contact_name inline)'],
                 ['message.sent', 'Outbound message from API, dashboard, AI bot, flow, or broadcast'],
@@ -729,22 +751,22 @@ export function verifyWebhookSignature(rawBody, reqHeaders, signingSecret) {
                 ['account.connected', 'WhatsApp QR session connected and ready'],
                 ['account.disconnected', 'WhatsApp QR session disconnected (reconnect required)'],
               ].map(([ev, desc]) => (
-                <div key={ev} className="rounded-xl border border-gray-100 bg-gray-50/70 px-3 py-2">
-                  <div className="font-mono text-xs font-semibold text-[#075E54]">{ev}</div>
-                  <div className="mt-0.5 text-[11px] text-gray-600">{desc}</div>
+                <div key={ev} className="bg-white px-3.5 py-3">
+                  <div className="font-mono text-xs font-medium text-slate-900">{ev}</div>
+                  <div className="mt-0.5 text-[11px] leading-relaxed text-slate-500">{desc}</div>
                 </div>
               ))}
             </div>
           </div>
 
           <CopyCodeBlock
-            title="Sample Webhook Payload (message.received)"
+            title="Sample webhook payload (message.received)"
             subtitle="Includes inline contact_phone, contact_name, and wa_account_id for zero-extra-lookup sync"
             code={sampleWebhookPayload}
           />
 
           <CopyCodeBlock
-            title={`Verify Webhook Signature (${lang === 'python' ? 'Python' : 'Node.js'})`}
+            title={`Verify webhook signature (${lang === 'python' ? 'Python' : 'Node.js'})`}
             subtitle="Always verify against the raw unparsed request body and reject timestamps older than 5 minutes"
             code={webhookVerifyCode}
           />
@@ -755,26 +777,26 @@ export function verifyWebhookSignature(rawBody, reqHeaders, signingSecret) {
       {section === 'errors' ? (
         <div className="space-y-4">
           <CopyCodeBlock
-            title="Standardized Error Response Envelope"
+            title="Standardized error response envelope"
             subtitle="Every 4xx / 5xx response includes a machine-readable code, retryable boolean, and request_id"
             code={errorEnvelopeSample}
           />
 
-          <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white">
-            <div className="border-b border-gray-100 px-5 py-3.5">
-              <h4 className="text-sm font-semibold text-gray-900">HTTP Status Codes & Retry Guidance</h4>
+          <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+            <div className="border-b border-slate-100 px-5 py-3.5">
+              <h4 className="text-sm font-semibold text-slate-900">HTTP status codes & retry guidance</h4>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-gray-100 bg-gray-50 text-[11px] uppercase text-gray-500">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                   <tr>
-                    <th className="px-4 py-2.5 font-semibold">Status</th>
-                    <th className="px-4 py-2.5 font-semibold">Example Codes</th>
-                    <th className="px-4 py-2.5 font-semibold">Retry?</th>
-                    <th className="px-4 py-2.5 font-semibold">Action</th>
+                    <th className="px-4 py-2.5 font-medium">Status</th>
+                    <th className="px-4 py-2.5 font-medium">Example codes</th>
+                    <th className="px-4 py-2.5 font-medium">Retry?</th>
+                    <th className="px-4 py-2.5 font-medium">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-100">
+                <tbody className="divide-y divide-slate-100">
                   {[
                     ['400', 'INVALID_JSON, INVALID_RECIPIENT, QUERY_PARAM_KEY_FORBIDDEN', 'No', 'Fix request JSON, phone number, or move key into Authorization header.'],
                     ['401', 'MISSING_API_KEY, INVALID_API_KEY, API_KEY_REVOKED, API_KEY_EXPIRED', 'No', 'Check or rotate your Bearer API key in the API Keys tab.'],
@@ -782,13 +804,13 @@ export function verifyWebhookSignature(rawBody, reqHeaders, signingSecret) {
                     ['409', 'IDEMPOTENCY_CONFLICT, IDEMPOTENCY_IN_PROGRESS', 'Only if IN_PROGRESS', 'Use a new Idempotency-Key for a new payload, or wait briefly if in progress.'],
                     ['415', 'UNSUPPORTED_MEDIA_TYPE, UNSUPPORTED_MEDIA_MIME', 'No', 'Use application/json (or multipart/form-data with safe MIME on /media).'],
                     ['429', 'RATE_LIMITED', 'Yes (backoff)', 'Wait for Retry-After seconds (inspect X-RateLimit-Remaining / Reset).'],
-                    ['502 / 503', 'ACCOUNT_DISCONNECTED, MESSAGE_SEND_FAILED', 'Yes (with same Idempotency-Key)', 'Transient upstream error or disconnected QR session; safe to retry.'],
+                    ['502 / 503', 'ACCOUNT_DISCONNECTED, MESSAGE_SEND_FAILED', 'Yes (same key)', 'Transient upstream error or disconnected QR session; safe to retry with same Idempotency-Key.'],
                   ].map(([code, examples, retry, action]) => (
-                    <tr key={code} className="hover:bg-gray-50/60">
-                      <td className="px-4 py-2.5 font-mono font-bold text-gray-900">{code}</td>
-                      <td className="px-4 py-2.5 font-mono text-[11px] text-gray-700">{examples}</td>
-                      <td className="px-4 py-2.5 text-gray-600">{retry}</td>
-                      <td className="px-4 py-2.5 text-gray-600">{action}</td>
+                    <tr key={code} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-2.5 font-mono font-semibold tabular-nums text-slate-900">{code}</td>
+                      <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700">{examples}</td>
+                      <td className="whitespace-nowrap px-4 py-2.5 text-slate-600">{retry}</td>
+                      <td className="px-4 py-2.5 text-slate-600">{action}</td>
                     </tr>
                   ))}
                 </tbody>

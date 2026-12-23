@@ -710,13 +710,14 @@ export default function ScheduledMeetings() {
                         setCreatedMeetingResult(null)
                         setShowCreateModal(true)
                     }}
+                    data-tour="meetings-create"
                     className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#0070d1] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0064b7] focus-visible:outline-2 focus-visible:outline-blue-600 focus-visible:outline-offset-2"
                 >
                     <Plus className="size-4" /> Create meeting link
                 </button>
             </header>
 
-            <nav aria-label="Meeting views" className="flex w-fit max-w-full flex-wrap gap-1 rounded-xl bg-slate-200/60 p-1">
+            <nav data-tour="meetings-tabs" aria-label="Meeting views" className="flex w-fit max-w-full flex-wrap gap-1 rounded-xl bg-slate-200/60 p-1">
                 {[
                     ['meetings', 'Meetings'],
                     ['preview', 'Client preview'],
@@ -736,7 +737,7 @@ export default function ScheduledMeetings() {
 
             {activeTab === 'meetings' && (
                 <div className="space-y-4">
-                    <section aria-label="Public booking link" className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border border-slate-200 bg-white p-4">
+                    <section data-tour="meetings-booking-link" aria-label="Public booking link" className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border border-slate-200 bg-white p-4">
                         <div className="min-w-0">
                             <h2 className="text-sm font-semibold text-slate-900">Booking link</h2>
                             <a href={publicBookingUrl} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex max-w-full items-center gap-1 break-all text-sm text-blue-700 hover:underline">
@@ -758,7 +759,7 @@ export default function ScheduledMeetings() {
                         </div>
                     </section>
 
-                    <section aria-label="Meeting summary" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+                    <section data-tour="meetings-summary" aria-label="Meeting summary" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
                         <dl className="flex flex-wrap gap-x-6 gap-y-2">
                             {[
                                 ['Total bookings', summary.totalBookings],

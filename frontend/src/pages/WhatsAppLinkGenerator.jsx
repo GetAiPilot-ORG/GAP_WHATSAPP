@@ -409,7 +409,7 @@ export default function WhatsAppLinkGenerator() {
                     <div className="flex-1 w-full space-y-5">
 
                         {/* ── Phone Number Card ── */}
-                        <div className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6 shadow-sm">
+                        <div data-tour="links-phone" className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6 shadow-sm">
                             <h2 className="text-sm font-bold text-gray-950 mb-4 flex items-center gap-2">
                                 <span className="flex h-5 w-5 items-center justify-center rounded-full bg-gray-100 text-xs text-gray-600 font-semibold">1</span>
                                 WhatsApp Number
@@ -447,7 +447,7 @@ export default function WhatsAppLinkGenerator() {
                         </div>
 
                         {/* ── Message Card ── */}
-                        <div className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6 shadow-sm">
+                        <div data-tour="links-message" className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6 shadow-sm">
                             <div className="mb-4 flex items-center justify-between">
                                 <h2 className="text-sm font-bold text-gray-950 flex items-center gap-2">
                                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-gray-100 text-xs text-gray-600 font-semibold">2</span>
@@ -495,6 +495,7 @@ export default function WhatsAppLinkGenerator() {
                             </h2>
 
                             <button
+                                data-tour="links-generate"
                                 type="button"
                                 onClick={handleGenerate}
                                 disabled={!phone}
@@ -556,7 +557,7 @@ export default function WhatsAppLinkGenerator() {
                     </div>
 
                     {/* ════ RIGHT — PREVIEW ════ */}
-                    <div className="w-full lg:w-[340px] shrink-0">
+                    <div data-tour="links-preview" className="w-full lg:w-[340px] shrink-0">
                         <div className="sticky top-6 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
                             <div className="mb-4 flex items-center justify-between">
                                 <h2 className="text-sm font-bold text-gray-950">Live Preview</h2>

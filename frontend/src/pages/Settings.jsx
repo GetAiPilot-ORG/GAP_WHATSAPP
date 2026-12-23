@@ -1,7 +1,7 @@
 import InfoHelp from "../components/InfoHelp";
 import { createElement, useState, useEffect, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Save, Upload, FileText, Trash2, Bot, Database, Globe, Users, ShoppingBag, Key, Webhook, Copy, Check, User, Mail, UserPlus, X, Trash, Image, RefreshCw, AlertCircle, Loader2, Building2, PhoneCall, Link as LinkIcon, Clock, Send, Bell, Volume2, VolumeX, Play, BellRing, CalendarClock, Headphones, Info, MonitorCheck, ShieldCheck, SlidersHorizontal, Sparkles, ArrowRight, Shield, Activity, Calendar, ChevronDown, BarChart2, TrendingUp, Send as SendIcon, CheckCircle2, XCircle, Eye, Megaphone, ExternalLink } from 'lucide-react'
+import { Save, Upload, FileText, Trash2, Bot, Database, Globe, Users, ShoppingBag, Key, Webhook, Copy, Check, User, Mail, UserPlus, X, Trash, Image, RefreshCw, AlertCircle, Loader2, Building2, PhoneCall, Link as LinkIcon, Clock, Send, Bell, Volume2, VolumeX, Play, BellRing, CalendarClock, Headphones, Info, MonitorCheck, ShieldCheck, SlidersHorizontal, Sparkles, ArrowRight, Shield, Activity, Calendar, ChevronDown, BarChart2, TrendingUp, Send as SendIcon, CheckCircle2, XCircle, Eye, Megaphone, ExternalLink, Code2, BookOpen, KeyRound } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useDialog } from '../context/DialogContext'
 import { useNotificationSound } from '../hooks/useNotificationSound'
@@ -9,7 +9,13 @@ import TourButton from '../onboarding/TourButton'
 import { useQueryClient } from '@tanstack/react-query'
 import InsightsViewToggle from '../components/insights/InsightsViewToggle'
 import InsightsChartView from '../components/insights/InsightsChartView'
+import IntegrationsTab from '../components/settings/IntegrationsTab'
 import { BACKEND_URL as BACKEND_BASE } from '../config/api'
+import {
+    isDeveloperApiSidebarEnabled,
+    setDeveloperApiSidebarEnabled,
+    subscribeDeveloperApiSidebarChange,
+} from '../utils/developerSidebarPreference'
 const DESKTOP_NOTIFICATION_KEY = 'gap_desktop_notifications_enabled'
 const QUIET_HOURS_ENABLED_KEY = 'gap_notification_quiet_hours_enabled'
 const QUIET_HOURS_FROM_KEY = 'gap_notification_quiet_hours_from'
@@ -42,6 +48,18 @@ export default function Settings() {
     const [broadcastInsights, setBroadcastInsights] = useState(null)
     const [isLoadingBroadcastInsights, setIsLoadingBroadcastInsights] = useState(false)
     const [broadcastInsightsError, setBroadcastInsightsError] = useState('')
+    const [developerApiInSidebar, setDeveloperApiInSidebar] = useState(() => isDeveloperApiSidebarEnabled())
+
+    useEffect(() => {
+        return subscribeDeveloperApiSidebarChange((enabled) => {
+            setDeveloperApiInSidebar(enabled)
+        })
+    }, [])
+
+    const handleToggleDeveloperApiSidebar = () => {
+        const next = setDeveloperApiSidebarEnabled(!developerApiInSidebar)
+        setDeveloperApiInSidebar(next)
+    }
 
     const [insightsViewMode, setInsightsViewMode] = useState(() => {
         try {
@@ -623,9 +641,9 @@ export default function Settings() {
     const selectedNotificationSound = notificationSounds.find(sound => sound.id === selectedSoundId) || notificationSounds[0]
 
     return (
-        <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-4 px-4 sm:px-6 lg:flex-row lg:gap-8 lg:px-6">
+        <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-4 px-4 sm:px-6 lg:flex-row lg:items-start lg:gap-8 lg:px-6">
             {/* Sidebar */}
-            <div className="w-full flex-shrink-0 lg:w-60">
+            <div className="w-full flex-shrink-0 lg:sticky lg:top-6 lg:w-60 lg:self-start">
                 <div className="mb-4 flex items-center justify-between gap-3 lg:mb-6">
                     <div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-bold text-gray-900">Settings</h1><InfoHelp tutorial="settings" /></div>
                     <TourButton compact />
@@ -647,7 +665,7 @@ export default function Settings() {
                                 {id === 'notifications' && <Bell className="mr-2 h-4 w-4 shrink-0 text-indigo-600/70 lg:mr-3 lg:h-5 lg:w-5 lg:text-gray-400" />}
                                 {id === 'knowledge_base' && <Database className="mr-2 h-4 w-4 shrink-0 text-indigo-600/70 lg:mr-3 lg:h-5 lg:w-5 lg:text-gray-400" />}
                                 {id === 'integrations' && <ShoppingBag className="mr-2 h-4 w-4 shrink-0 text-indigo-600/70 lg:mr-3 lg:h-5 lg:w-5 lg:text-gray-400" />}
-                                {id === 'developer_api' && <Bot className="mr-2 h-4 w-4 shrink-0 text-indigo-600/70 lg:mr-3 lg:h-5 lg:w-5 lg:text-gray-400" />}
+                                {id === 'developer_api' && <Code2 className="mr-2 h-4 w-4 shrink-0 text-indigo-600/70 lg:mr-3 lg:h-5 lg:w-5 lg:text-gray-400" />}
                                 {id === 'broadcast_insights' && <BarChart2 className="mr-2 h-4 w-4 shrink-0 text-indigo-600/70 lg:mr-3 lg:h-5 lg:w-5 lg:text-gray-400" />}
                                 {tab}
                             </button>
@@ -666,7 +684,7 @@ export default function Settings() {
             </div>
 
             {/* Content */}
-            <div className="min-h-[600px] min-w-0 flex-1 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+            <div className="min-h-[600px] min-w-0 flex-1 overflow-x-clip rounded-xl border border-gray-200 bg-white shadow-sm">
                 {activeTab === 'general' && (() => {
                     const fallbackCycle = getFallbackCycleDates(
                         billingOverview?.organization?.created_at || user?.created_at,
@@ -679,15 +697,7 @@ export default function Settings() {
                     return (
                         <div className="bg-gray-50/60">
                             <div className="flex flex-col gap-4 border-b border-gray-200 bg-white px-4 py-5 sm:px-8 sm:py-6 lg:flex-row lg:items-center lg:justify-between">
-                                <div className="flex items-center gap-4">
-                                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white border border-gray-200 shadow-sm p-2">
-                                        <img src="/logo.png" alt="GetAiPilot" className="h-full w-full object-contain" />
-                                    </span>
-                                    <div>
-                                        <h2 className="text-xl font-bold text-gray-900 leading-tight">General</h2>
-                                        <p className="mt-1 text-sm text-gray-500">Manage your WhatsApp Business profile and settings across all connected numbers.</p>
-                                    </div>
-                                </div>
+                                <h2 className="text-xl font-bold text-gray-900 leading-tight">General</h2>
                                 <button
                                     type="button"
                                     onClick={fetchAccounts}
@@ -788,7 +798,6 @@ export default function Settings() {
                                                 <div className="relative z-10">
                                                     <div className="flex items-center gap-2">
                                                         <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${isActivePlan ? 'bg-indigo-50 text-indigo-700 ring-indigo-700/10' : 'bg-gray-100 text-gray-650 ring-gray-500/10'}`}>
-                                                            <Sparkles className="h-3 w-3" />
                                                             {isActivePlan ? (isTrialPlan ? 'Trial Active' : 'Active Plan') : 'Subscription Plan'}
                                                         </span>
                                                         {isActivePlan && endDate && (
@@ -902,7 +911,7 @@ export default function Settings() {
                                 </div>
                             ) : (
                                 <div className="grid grid-cols-1 gap-0 xl:grid-cols-[320px_1fr]">
-                                    <aside className="border-b border-gray-200 bg-white p-4 sm:p-6 xl:border-b-0 xl:border-r">
+                                    <aside className="border-b border-gray-200 bg-white p-4 sm:p-6 xl:sticky xl:top-6 xl:self-start xl:border-b-0 xl:border-r">
                                         <div className="mb-4 text-[10px] font-bold uppercase tracking-wider text-gray-400">Connected accounts</div>
                                         <div className="space-y-3">
                                             {accounts.map(account => (
@@ -1182,14 +1191,7 @@ export default function Settings() {
                         <div className="border-b border-gray-200 bg-white px-4 py-5 sm:px-8 sm:py-6">
                             <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                                 <div className="max-w-3xl">
-                                    <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
-                                        <Sparkles className="h-3.5 w-3.5" />
-                                        Agent alert center
-                                    </div>
                                     <h2 className="mt-3 text-2xl font-semibold text-gray-950">Notifications</h2>
-                                    <p className="mt-2 text-sm leading-6 text-gray-600">
-                                        Jab customer ka new WhatsApp message kisi aur chat me aaye, agents ko yahan selected sound alert milega. Ye settings is browser/device ke liye save hoti hain.
-                                    </p>
                                 </div>
                                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                                     <button
@@ -1445,15 +1447,15 @@ export default function Settings() {
                                     Upload company documents once and active AI agents will use them while replying in WhatsApp chats.
                                 </p>
                             </div>
-                            
+
                             {/* Decorative Animation Graphic */}
                             <div className="hidden sm:block absolute right-36 top-1/2 -translate-y-1/2 w-48 opacity-90 mix-blend-multiply pointer-events-none">
-                                <video 
-                                    src="/images/Knowledge Base.webm" 
-                                    autoPlay 
-                                    loop 
-                                    muted 
-                                    playsInline 
+                                <video
+                                    src="/images/Knowledge Base.webm"
+                                    autoPlay
+                                    loop
+                                    muted
+                                    playsInline
                                     className="w-full h-auto object-contain"
                                 />
                             </div>
@@ -1565,146 +1567,118 @@ export default function Settings() {
                         </div>
                     </div>
                 )}
-                {activeTab === 'integrations' && (
-                    <div className="relative min-h-[600px] overflow-hidden">
-                        <div className="pointer-events-none select-none p-4 sm:p-8 space-y-8 blur-[3px] opacity-45">
-                            <div>
-                                <h2 className="text-lg font-medium text-gray-900">E-commerce Integrations</h2>
-                                <p className="text-sm text-gray-500">Connect your store to automate order notifications and abandoned cart recovery.</p>
-                            </div>
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div className="border border-gray-200 rounded-xl p-6 flex flex-col justify-between bg-gradient-to-br from-white to-gray-50">
-                                    <div>
-                                        <div className="h-10 w-10 bg-[#95BF47]/20 rounded-lg flex items-center justify-center mb-4 text-[#95BF47] font-bold">S</div>
-                                        <h3 className="font-bold text-gray-900">Shopify</h3>
-                                        <p className="text-xs text-gray-500 mt-1">Sync products, orders, and customers.</p>
-                                    </div>
-                                    <div className="mt-4">
-                                        <button type="button" className="w-full py-2 bg-white border border-gray-300 rounded-lg text-sm font-medium">Connect Store</button>
-                                    </div>
-                                </div>
-
-                                <div className="border border-gray-200 rounded-xl p-6 flex flex-col justify-between bg-gradient-to-br from-white to-gray-50">
-                                    <div>
-                                        <div className="h-10 w-10 bg-[#96588a]/20 rounded-lg flex items-center justify-center mb-4 text-[#96588a] font-bold">W</div>
-                                        <h3 className="font-bold text-gray-900">WooCommerce</h3>
-                                        <p className="text-xs text-gray-500 mt-1">Open source e-commerce plugin for WordPress.</p>
-                                    </div>
-                                    <div className="mt-4">
-                                        <button type="button" className="w-full py-2 bg-white border border-gray-300 rounded-lg text-sm font-medium">Connect Plugin</button>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="border-t border-gray-100 pt-6">
-                                <h3 className="text-sm font-medium text-gray-900 mb-4">Automation Triggers</h3>
-                                <div className="space-y-3">
-                                    {['Abandoned Cart Recovery', 'Order Confirmation', 'Shipping Update', 'COD Confirmation'].map(trigger => (
-                                        <div key={trigger} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-                                            <span className="text-sm text-gray-700">{trigger}</span>
-                                            <div className="relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-gray-200">
-                                                <span className="translate-x-0 pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0" />
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="absolute inset-0 flex items-center justify-center bg-white/35 backdrop-blur-[1px] p-4">
-                            <div className="w-[95%] sm:w-full max-w-md rounded-2xl border border-gray-100 bg-white/95 p-6 sm:p-8 text-center shadow-[0_8px_30px_rgb(0,0,0,0.12)] backdrop-blur-sm transition-all hover:scale-[1.02]">
-                                <div className="mx-auto mb-6 flex justify-center">
-                                    <video 
-                                        src="/images/coming-soon.webm" 
-                                        autoPlay 
-                                        loop 
-                                        muted 
-                                        playsInline 
-                                        className="h-32 w-auto object-contain drop-shadow-sm rounded-lg"
-                                    />
-                                </div>
-                                <p className="mt-2 text-sm leading-relaxed text-gray-500">
-                                    Store integrations and automation triggers are being prepared and will be available in a future update.
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-                )}
+                {activeTab === 'integrations' && <IntegrationsTab />}
 
                 {activeTab === 'developer_api' && (
-                    <div data-tour="settings-developer" className="relative min-h-[600px] overflow-hidden">
-                        <div className="pointer-events-none select-none p-4 sm:p-8 space-y-8 blur-[3px] opacity-45">
+                    <div data-tour="settings-developer" className="p-4 sm:p-8 space-y-6">
+                        <div className="flex flex-col gap-4 border-b border-[#e8edf3] pb-6 sm:flex-row sm:items-start sm:justify-between">
                             <div>
-                                <h2 className="text-lg font-medium text-gray-900">Developer API</h2>
-                                <p className="text-sm text-gray-500">Manage your API keys and webhooks for custom integrations.</p>
+                                <div className="flex items-center gap-2.5">
+                                    <h2 className="text-lg font-medium text-gray-900">Developer API</h2>
+                                    <span className="rounded border border-[#cfe5fb] bg-[#eef7ff] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#0064b7]">
+                                        v1
+                                    </span>
+                                    <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${developerApiInSidebar ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'}`}>
+                                        <span className={`h-1.5 w-1.5 rounded-full ${developerApiInSidebar ? 'bg-emerald-500' : 'bg-gray-400'}`} />
+                                        {developerApiInSidebar ? 'Active in sidebar' : 'Hidden from sidebar'}
+                                    </span>
+                                </div>
+                                <p className="mt-1 max-w-2xl text-sm text-gray-500">
+                                    Enable Developer API shortcut in the main sidebar and manage scoped Bearer API keys, HMAC-signed webhooks, and live request logs.
+                                </p>
                             </div>
 
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Live API Key</label>
-                                <div className="flex gap-2">
-                                    <input
-                                        type="password"
-                                        readOnly
-                                        value={apiKey}
-                                        className="flex-1 rounded-lg border-gray-300 bg-gray-50 font-mono text-sm"
-                                    />
-                                    <button
-                                        type="button"
-                                        onClick={copyToClipboard}
-                                        className="p-2 border border-gray-300 rounded-lg text-gray-600"
-                                    >
-                                        {copied ? <Check className="h-5 w-5 text-green-600" /> : <Copy className="h-5 w-5" />}
-                                    </button>
-                                    <button type="button" className="p-2 border border-gray-300 rounded-lg text-gray-600">
-                                        <Key className="h-5 w-5" />
-                                    </button>
+                            <Link
+                                to="/developer-api"
+                                className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full bg-[#0070d1] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#0064b7]"
+                            >
+                                <span>Open Developer API</span>
+                                <ArrowRight className="h-4 w-4" />
+                            </Link>
+                        </div>
+
+                        {/* Sidebar Visibility Toggle */}
+                        <div className="flex flex-col gap-4 rounded-lg border border-[#e8edf3] bg-[#f5f7fa]/60 p-5 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex items-start gap-3.5">
+                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#cfe5fb] bg-[#eef7ff] text-[#0070d1]">
+                                    <Code2 className="h-5 w-5" />
                                 </div>
-                                <p className="text-xs text-gray-500 mt-2">Never share your API key. Use it to authenticate requests to our API.</p>
+                                <div>
+                                    <h3 className="text-sm font-semibold text-gray-900">
+                                        Show Developer API in sidebar
+                                    </h3>
+                                    <p className="mt-0.5 max-w-xl text-xs leading-relaxed text-gray-500">
+                                        Off by default to keep navigation clean. Turn this on to pin <strong className="font-medium text-gray-700">Developer API</strong> in the left sidebar for quick access. You can always open it from here even when hidden.
+                                    </p>
+                                </div>
                             </div>
 
-                            <div className="border-t border-gray-100 pt-6">
-                                <h3 className="text-sm font-medium text-gray-900 mb-4">Webhooks</h3>
-                                <div className="space-y-4">
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">Webhook URL</label>
-                                        <input
-                                            type="text"
-                                            placeholder="https://your-server.com/webhook"
-                                            className="w-full rounded-lg border-gray-300 text-sm"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">Verified Events</label>
-                                        <div className="flex flex-wrap gap-2 text-xs">
-                                            {['message.received', 'message.sent', 'status.update'].map(evt => (
-                                                <span key={evt} className="px-2 py-1 bg-indigo-50 text-indigo-700 rounded border border-indigo-100">{evt}</span>
-                                            ))}
-                                        </div>
-                                    </div>
-                                    <button type="button" className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium flex items-center gap-2">
-                                        <Webhook className="h-4 w-4" /> Save Webhook Settings
-                                    </button>
-                                </div>
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-checked={developerApiInSidebar}
+                                aria-label="Show Developer API in sidebar"
+                                onClick={handleToggleDeveloperApiSidebar}
+                                className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0070d1]/30 ${developerApiInSidebar ? 'bg-[#0070d1]' : 'bg-gray-300'}`}
+                            >
+                                <span
+                                    className={`inline-block h-6 w-6 transform rounded-full bg-white transition-transform ${developerApiInSidebar ? 'translate-x-7' : 'translate-x-1'}`}
+                                />
+                            </button>
+                        </div>
+
+                        {/* API Base URL */}
+                        <div className="rounded-lg border border-[#e8edf3] bg-white p-5">
+                            <label className="block text-xs font-medium text-gray-700 mb-2">Public API v1 Base URL</label>
+                            <div className="flex flex-col gap-2 sm:flex-row">
+                                <input
+                                    type="text"
+                                    readOnly
+                                    value={`${BACKEND_BASE}/api/v1`}
+                                    className="flex-1 rounded-lg border border-[#e8edf3] bg-[#f5f7fa] px-3 py-2 font-mono text-xs text-gray-900 outline-none"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        navigator.clipboard.writeText(`${BACKEND_BASE}/api/v1`)
+                                        setCopied(true)
+                                        setTimeout(() => setCopied(false), 1800)
+                                    }}
+                                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#e8edf3] bg-white px-3.5 py-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50"
+                                >
+                                    {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-gray-500" />}
+                                    {copied ? 'Copied' : 'Copy URL'}
+                                </button>
                             </div>
                         </div>
 
-                        <div className="absolute inset-0 flex items-center justify-center bg-white/35 backdrop-blur-[1px] p-4">
-                            <div className="w-[95%] sm:w-full max-w-md rounded-2xl border border-gray-100 bg-white/95 p-6 sm:p-8 text-center shadow-[0_8px_30px_rgb(0,0,0,0.12)] backdrop-blur-sm transition-all hover:scale-[1.02]">
-                                <div className="mx-auto mb-6 flex justify-center">
-                                    <video 
-                                        src="/images/coming-soon.webm" 
-                                        autoPlay 
-                                        loop 
-                                        muted 
-                                        playsInline 
-                                        className="h-32 w-auto object-contain drop-shadow-sm rounded-lg"
-                                    />
-                                </div>
-                                <p className="mt-2 text-sm leading-relaxed text-gray-500">
-                                    Developer API keys and webhook controls are being prepared and will be available in a future update.
-                                </p>
-                            </div>
+                        {/* Quick Access Modules */}
+                        <div className="grid gap-px overflow-hidden rounded-lg border border-[#e8edf3] bg-[#e8edf3] sm:grid-cols-2 lg:grid-cols-4">
+                            {[
+                                { icon: KeyRound, title: 'API Keys', desc: 'Least-privilege Bearer tokens with rotation & IP allowlists.' },
+                                { icon: Webhook, title: 'Webhooks', desc: 'Real-time HMAC-SHA256 signed events & replayable deliveries.' },
+                                { icon: Activity, title: 'Request Logs', desc: 'Inspect HTTP status, latency, errors & request IDs live.' },
+                                { icon: BookOpen, title: 'Quickstart & Docs', desc: 'cURL, Node.js & Python snippets with endpoint reference.' },
+                            ].map((item) => {
+                                const ItemIcon = item.icon
+                                return (
+                                    <Link
+                                        key={item.title}
+                                        to="/developer-api"
+                                        className="group bg-white p-4 transition-colors hover:bg-[#eef7ff]/40"
+                                    >
+                                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#eef7ff] text-[#0070d1]">
+                                            <ItemIcon className="h-4 w-4" />
+                                        </div>
+                                        <h4 className="mt-3 text-sm font-semibold text-gray-900 group-hover:text-[#0064b7]">
+                                            {item.title}
+                                        </h4>
+                                        <p className="mt-1 text-xs leading-relaxed text-gray-500">
+                                            {item.desc}
+                                        </p>
+                                    </Link>
+                                )
+                            })}
                         </div>
                     </div>
                 )}

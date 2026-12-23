@@ -125,15 +125,32 @@ export async function getConversations(req: any, res: Response) {
         if (hasMore) conversations = conversations!.slice(0, pageSize);
 
         let readStatesMap = new Map();
-        if (user_id && conversations?.length) {
-            const { data: reads, error: readErr } = await supabase
-                .from('w_conversation_reads')
-                .select('conversation_id, last_read_at')
-                .eq('user_id', user_id)
-                .in('conversation_id', conversations.map((c: any) => c.id));
+        const failedConversationIds = new Set<string>();
+        if (conversations?.length) {
+            const convIds = conversations.map((c: any) => c.id);
+            const [readsResult, failedResult] = await Promise.all([
+                user_id
+                    ? supabase
+                        .from('w_conversation_reads')
+                        .select('conversation_id, last_read_at')
+                        .eq('user_id', user_id)
+                        .in('conversation_id', convIds)
+                    : Promise.resolve({ data: null, error: null }),
+                supabase
+                    .from('w_messages')
+                    .select('conversation_id')
+                    .eq('organization_id', organization_id)
+                    .eq('status', 'failed')
+                    .in('conversation_id', convIds),
+            ]);
 
-            if (!readErr && reads) {
-                reads.forEach((r: any) => readStatesMap.set(r.conversation_id, r.last_read_at));
+            if (!readsResult.error && readsResult.data) {
+                readsResult.data.forEach((r: any) => readStatesMap.set(r.conversation_id, r.last_read_at));
+            }
+            if (!failedResult.error && failedResult.data) {
+                failedResult.data.forEach((m: any) => {
+                    if (m.conversation_id) failedConversationIds.add(m.conversation_id);
+                });
             }
         }
 
@@ -175,7 +192,8 @@ export async function getConversations(req: any, res: Response) {
             return {
                 ...next,
                 user_has_read: userHasRead,
-                unread_for_user
+                unread_for_user,
+                has_failed_message: failedConversationIds.has(c.id),
             };
         });
 
