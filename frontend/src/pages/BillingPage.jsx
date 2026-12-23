@@ -798,29 +798,29 @@ export default function BillingPage() {
                     )}
                 </section>
 
-                <section data-tour="billing-plans" className="rounded-xl border border-gray-200 bg-white p-5">
+                <section data-tour="billing-plans" className="rounded-lg border border-[#e8edf3] bg-white p-5">
                     <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                         <div>
-                            <div className="flex items-center gap-1.5"><h2 className="text-base font-semibold text-gray-950">Subscription Plans</h2><InfoHelp tutorial="billing" text="Platform access subscription covering AI bot limits, contact limits, and multi-agent seats. Message conversation costs are billed separately via the wallet." /></div>
+                            <div className="flex items-center gap-1.5"><h2 className="text-base font-semibold text-gray-900">Subscription Plans</h2><InfoHelp tutorial="billing" text="Platform access subscription covering AI bot limits, contact limits, and multi-agent seats. Message conversation costs are billed separately via the wallet." /></div>
                             <p className="mt-1 text-sm text-gray-500">Plan access ke liye hai. WhatsApp message spend wallet/recharge se alag chalega.</p>
                         </div>
                         <div className="flex w-full flex-col items-start gap-2 sm:w-auto sm:items-end">
-                            <div className="inline-flex w-full rounded-xl border border-gray-200 bg-white p-1 shadow-sm sm:w-fit">
+                            <div className="inline-flex w-full rounded-lg border border-[#e8edf3] bg-[#f5f7fa] p-1 sm:w-fit">
                                 {BILLING_INTERVALS.map(item => (
                                     <button
                                         key={item.months}
                                         type="button"
                                         onClick={() => setInterval(item.months)}
-                                        className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition sm:flex-none ${interval === item.months ? 'bg-[#128C7E] text-white shadow-sm' : 'text-gray-600 hover:bg-emerald-50 hover:text-[#075E54]'
+                                        className={`flex-1 rounded-md px-4 py-1.5 text-sm font-medium transition-colors sm:flex-none ${interval === item.months ? 'bg-[#0070d1] text-white' : 'text-gray-600 hover:text-gray-900'
                                             }`}
                                     >
                                         {item.label}
-                                        {item.discount > 0 && <span className="ml-2 text-xs text-green-500">-{item.discount}%</span>}
+                                        {item.discount > 0 && <span className={`ml-1.5 text-xs ${interval === item.months ? 'text-white/90' : 'text-[#0070d1]'}`}>-{item.discount}%</span>}
                                     </button>
                                 ))}
                             </div>
-                            <div className="flex items-center gap-2 text-xs text-gray-500">
-                                <CreditCard className="h-4 w-4" />
+                            <div className="flex items-center gap-1.5 text-xs text-gray-500">
+                                <CreditCard className="h-3.5 w-3.5" />
                                 Razorpay secure checkout
                             </div>
                         </div>
@@ -835,25 +835,35 @@ export default function BillingPage() {
                             const isDowngrade = activePlanRank > 0 && targetRank > 0 && targetRank < activePlanRank
                             const scheduled = scheduledPlanId === plan.id
                             const badge = plan.badge || getPlanBadge(plan.id)
+                            const isRecommended = plan.id === 'growth'
                             return (
                                 <article
                                     key={plan.id}
-                                    className={`relative rounded-xl border p-5 ${plan.id === 'growth' ? 'border-[#128C7E] bg-gradient-to-br from-[#075E54] via-[#0b6f63] to-[#128C7E] text-white shadow-lg shadow-emerald-900/10' : 'border-gray-200 bg-white text-gray-950'
+                                    className={`relative flex flex-col rounded-lg border p-5 transition-colors ${isRecommended
+                                        ? 'border-[#0070d1] bg-[#eef7ff]/40'
+                                        : 'border-[#e8edf3] bg-white'
                                         }`}
                                 >
-                                    {badge && !current && (
-                                        <span className="absolute right-4 top-4 rounded-full bg-green-500 px-2.5 py-1 text-xs font-bold text-white">
-                                            {badge}
-                                        </span>
-                                    )}
-                                    <h3 className="text-lg font-semibold">{plan.name}</h3>
-                                    <p className={`mt-2 min-h-12 text-sm ${plan.id === 'growth' ? 'text-gray-300' : 'text-gray-500'}`}>{plan.description}</p>
-                                    <div className="mt-5">
-                                        <p className="flex items-baseline gap-1 text-3xl font-bold">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <h3 className={`text-base font-semibold ${isRecommended ? 'text-[#0064b7]' : 'text-gray-900'}`}>
+                                            {plan.name}
+                                        </h3>
+                                        {badge && !current && (
+                                            <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${isRecommended
+                                                ? 'bg-[#0070d1] text-white'
+                                                : 'bg-[#eef7ff] text-[#0064b7]'
+                                                }`}>
+                                                {badge}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <p className="mt-2 min-h-10 text-xs leading-relaxed text-gray-500">{plan.description}</p>
+                                    <div className="mt-4">
+                                        <p className="flex items-baseline gap-1 text-2xl font-semibold tabular-nums text-gray-900">
                                             {formatINRFromPaise(monthlyEquivalent)}
-                                            {price !== 0 && <span className={`text-sm font-medium ${plan.id === 'growth' ? 'text-emerald-100' : 'text-gray-500'}`}>/month</span>}
+                                            {price !== 0 && <span className="text-xs font-medium text-gray-500">/month</span>}
                                         </p>
-                                        <p className={`mt-1 text-xs ${plan.id === 'growth' ? 'text-gray-300' : 'text-gray-500'}`}>
+                                        <p className="mt-0.5 text-xs text-gray-500">
                                             {price === 0 ? 'Forever' : interval === 12 ? `${formatINRFromPaise(price)} billed yearly` : 'Billed monthly'}
                                         </p>
                                     </div>
@@ -861,9 +871,9 @@ export default function BillingPage() {
                                         type="button"
                                         disabled={current || scheduled || upgrading === plan.id}
                                         onClick={() => handleUpgrade(plan)}
-                                        className={`mt-5 w-full rounded-lg px-4 py-2.5 text-sm font-semibold transition disabled:cursor-default disabled:opacity-60 ${plan.id === 'growth'
-                                            ? 'bg-white text-[#075E54] hover:bg-emerald-50'
-                                            : 'bg-[#128C7E] text-white hover:bg-[#075E54]'
+                                        className={`mt-5 inline-flex h-10 w-full items-center justify-center rounded-full px-4 text-xs font-semibold transition-colors disabled:cursor-default disabled:opacity-60 ${isRecommended
+                                            ? 'bg-[#0070d1] text-white hover:bg-[#0064b7]'
+                                            : 'border border-[#e8edf3] bg-white text-gray-800 hover:border-[#cfe5fb] hover:bg-[#eef7ff] hover:text-[#0064b7]'
                                             }`}
                                     >
                                         {upgrading === plan.id
@@ -871,20 +881,20 @@ export default function BillingPage() {
                                             : getPlanActionLabel({ current, isDowngrade, scheduled, planName: plan.name })}
                                     </button>
                                     {isDowngrade && !scheduled && !current ? (
-                                        <p className={`mt-2 text-xs leading-5 ${plan.id === 'growth' ? 'text-emerald-100' : 'text-gray-500'}`}>
+                                        <p className="mt-2 text-xs leading-5 text-gray-500">
                                             Downgrade immediately charge nahi karega. Ye next billing cycle se apply hoga.
                                         </p>
                                     ) : null}
                                     {scheduled ? (
-                                        <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${plan.id === 'growth' ? 'bg-white/10 text-emerald-50' : 'bg-amber-50 text-amber-700'}`}>
+                                        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-700">
                                             Scheduled from {formatPlanDate(scheduledEffectiveAt) || 'next renewal'}.
                                         </p>
                                     ) : null}
-                                    <ul className="mt-5 space-y-3">
+                                    <ul className="mt-5 space-y-2.5 border-t border-[#e8edf3] pt-4">
                                         {normalizePlanFeatures(plan).slice(0, 7).map(feature => (
-                                            <li key={feature} className="flex gap-2 text-sm">
-                                                <Check className={`mt-0.5 h-4 w-4 shrink-0 ${plan.id === 'growth' ? 'text-green-400' : 'text-green-600'}`} />
-                                                <span className={plan.id === 'growth' ? 'text-gray-200' : 'text-gray-600'}>{feature}</span>
+                                            <li key={feature} className="flex items-start gap-2 text-xs text-gray-700">
+                                                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0070d1]" />
+                                                <span>{feature}</span>
                                             </li>
                                         ))}
                                     </ul>
@@ -895,247 +905,108 @@ export default function BillingPage() {
                 </section>
 
                 {/* ═══════════════════════════════════════════════════════════════
-                    COMPREHENSIVE PLANS COMPARISON SECTION (REDESIGNED)
+                    COMPREHENSIVE PLANS COMPARISON SECTION
                 ═══════════════════════════════════════════════════════════════ */}
-                <section className="space-y-4 py-4">
-                    <div className="text-center space-y-2 mb-4">
-                        <div className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-600/20 mx-auto">
-                            <span className="text-emerald-500 font-bold">✨</span>
-                            Choose the plan that grows with you
-                        </div>
-                        <h2 className="text-2xl font-black text-gray-900 tracking-tight leading-snug">
-                            Compare Plans. Pick Your Perfect Fit.
+                <section className="space-y-4">
+                    <div className="space-y-1">
+                        <h2 className="text-lg font-semibold text-gray-900">
+                            Compare plans
                         </h2>
-                        <p className="text-xs text-gray-500 max-w-xl mx-auto font-medium">
+                        <p className="text-sm text-gray-500">
                             All plans include core features to help you connect, automate, and grow.
                         </p>
                     </div>
 
-                    <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-lg shadow-gray-100/30">
+                    <div className="overflow-hidden rounded-lg border border-[#e8edf3] bg-white">
                         <div className="overflow-x-auto">
                             <table className="w-full min-w-[700px] border-separate border-spacing-0 text-left">
                                 <thead>
                                     <tr>
                                         {/* Column 1: Features Header */}
-                                        <th className="py-3 px-4 text-xs font-bold text-gray-400 uppercase tracking-wider w-2/5 border-b border-gray-100">
+                                        <th className="w-2/5 border-b border-[#e8edf3] px-5 py-5 align-bottom text-xs font-medium text-gray-500">
                                             Features
                                         </th>
-                                        
+
                                         {/* Column 2: Starter Header */}
-                                        <th className="py-3 px-4 text-center w-1/5 border-b border-gray-100">
-                                            <div className="space-y-1.5">
-                                                <div className="mx-auto flex h-8 w-8 items-center justify-center rounded-full bg-blue-50 text-blue-600">
-                                                    <Send className="h-4 w-4" />
-                                                </div>
-                                                <div>
-                                                    <span className="block text-sm font-bold text-gray-900">Starter</span>
-                                                    <span className="block text-[9px] font-medium text-gray-400">Perfect for getting started</span>
-                                                </div>
+                                        <th className="w-1/5 border-b border-[#e8edf3] px-4 py-4 text-center align-bottom">
+                                            <div>
+                                                <span className="block text-sm font-semibold text-gray-900">Starter</span>
+                                                <span className="mt-0.5 block text-[11px] font-normal text-gray-500">For getting started</span>
                                             </div>
                                         </th>
 
                                         {/* Column 3: Growth Header (Highlighted) */}
-                                        <th className="py-3 px-4 text-center bg-emerald-50/5 border-t-2 border-l-2 border-r-2 border-emerald-500 rounded-t-xl relative w-1/5">
-                                            <div className="absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-white shadow-sm">
-                                                <Check className="h-3 w-3 stroke-[3.5]" />
-                                            </div>
-                                            <div className="space-y-1.5">
-                                                <div className="mx-auto flex h-8 w-8 items-center justify-center rounded-full bg-amber-50 text-amber-600">
-                                                    <Zap className="h-4 w-4 fill-amber-500" />
-                                                </div>
-                                                <div>
-                                                    <span className="block text-sm font-black text-emerald-800">Growth</span>
-                                                    <span className="block text-[9px] font-bold text-emerald-600">Recommended for you</span>
-                                                </div>
+                                        <th className="w-1/5 border-b border-x border-[#cfe5fb] bg-[#eef7ff]/70 px-4 py-4 text-center align-bottom">
+                                            <div>
+                                                <span className="block text-sm font-semibold text-[#0064b7]">Growth</span>
+                                                <span className="mt-1 inline-flex rounded-full bg-[#0070d1] px-2 py-0.5 text-[10px] font-semibold text-white">
+                                                    Recommended
+                                                </span>
                                             </div>
                                         </th>
 
                                         {/* Column 4: Pro Header */}
-                                        <th className="py-3 px-4 text-center w-1/5 border-b border-gray-100">
-                                            <div className="space-y-1.5">
-                                                <div className="mx-auto flex h-8 w-8 items-center justify-center rounded-full bg-orange-50 text-orange-600">
-                                                    <Crown className="h-4 w-4 fill-orange-500" />
-                                                </div>
-                                                <div>
-                                                    <span className="block text-sm font-bold text-gray-900">Pro</span>
-                                                    <span className="block text-[9px] font-medium text-gray-400">For advanced businesses</span>
-                                                </div>
+                                        <th className="w-1/5 border-b border-[#e8edf3] px-4 py-4 text-center align-bottom">
+                                            <div>
+                                                <span className="block text-sm font-semibold text-gray-900">Pro</span>
+                                                <span className="mt-0.5 block text-[11px] font-normal text-gray-500">For scaling teams</span>
                                             </div>
                                         </th>
                                     </tr>
                                 </thead>
-                                
+
                                 <tbody>
                                     {comparisonFeatures.map((feature, idx) => {
                                         const FeatureIcon = feature.icon;
-                                        
+
                                         const renderCellVal = (val, isGrowth = false) => {
                                             if (val === 'tick') {
                                                 return (
-                                                    <div className="inline-flex items-center justify-center rounded-full bg-emerald-500 p-0.5 text-white shadow-sm">
-                                                        <Check className="h-2.5 w-2.5 stroke-[4]" />
-                                                    </div>
+                                                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#eef7ff] text-[#0070d1]">
+                                                        <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+                                                    </span>
                                                 );
                                             }
-                                            if (val === 'cross') {
-                                                return <span className="text-gray-300 font-bold text-base">×</span>;
-                                            }
-                                            if (val === '—') {
-                                                return <span className="text-gray-300 font-bold text-base">—</span>;
+                                            if (val === 'cross' || val === '—') {
+                                                return <span className="text-sm text-gray-300">—</span>;
                                             }
                                             return (
-                                                <span className={`text-xs ${isGrowth && feature.highlightGrowth ? 'text-emerald-600 font-extrabold' : 'text-gray-600 font-medium'}`}>
+                                                <span className={`text-xs ${isGrowth && feature.highlightGrowth ? 'font-semibold text-[#0064b7]' : 'font-medium text-gray-700'}`}>
                                                     {val}
                                                 </span>
                                             );
                                         };
 
+                                        const isLastRow = idx === comparisonFeatures.length - 1;
+                                        const rowBorder = isLastRow ? '' : 'border-b border-[#e8edf3]';
+
                                         return (
-                                            <tr key={idx} className="hover:bg-gray-50/20 transition-colors">
+                                            <tr key={idx} className="transition-colors hover:bg-[#f5f7fa]/50">
                                                 {/* Feature Name and Icon */}
-                                                <td className="px-4 py-2 border-b border-gray-100">
+                                                <td className={`${rowBorder} px-5 py-3`}>
                                                     <div className="flex items-center gap-2.5">
-                                                        <div className="flex h-6 w-6 items-center justify-center rounded bg-gray-50 text-gray-500">
-                                                            <FeatureIcon className="h-3.5 w-3.5 stroke-[2]" />
-                                                        </div>
-                                                        <span className="text-xs font-semibold text-gray-700">{feature.name}</span>
+                                                        <FeatureIcon className="h-4 w-4 shrink-0 text-gray-400" />
+                                                        <span className="text-[13px] font-medium text-gray-700">{feature.name}</span>
                                                     </div>
                                                 </td>
 
                                                 {/* Starter Value */}
-                                                <td className="px-4 py-2 text-center border-b border-gray-100">
+                                                <td className={`${rowBorder} px-4 py-3 text-center`}>
                                                     {renderCellVal(feature.starter)}
                                                 </td>
 
                                                 {/* Growth Value (Highlighted) */}
-                                                <td className="px-4 py-2 text-center bg-emerald-50/5 border-l-2 border-r-2 border-emerald-500 border-b border-emerald-100/30">
+                                                <td className={`${rowBorder} border-x border-[#cfe5fb] bg-[#eef7ff]/40 px-4 py-3 text-center`}>
                                                     {renderCellVal(feature.growth, true)}
                                                 </td>
 
                                                 {/* Pro Value */}
-                                                <td className="px-4 py-2 text-center border-b border-gray-100">
+                                                <td className={`${rowBorder} px-4 py-3 text-center`}>
                                                     {renderCellVal(feature.pro)}
                                                 </td>
                                             </tr>
                                         );
                                     })}
-
-                                    {/* Pricing Row */}
-                                    <tr>
-                                        {/* Empty Features Cell */}
-                                        <td className="px-4 py-3 border-b border-gray-100"></td>
-
-                                        {/* Starter Price */}
-                                        <td className="px-4 py-3 text-center border-b border-gray-100">
-                                            {(() => {
-                                                const starterPlan = plans.find(p => p.id === 'starter') || FALLBACK_PLANS[0];
-                                                const monthlyEquivalent = getMonthlyEquivalent(starterPlan, interval);
-                                                return (
-                                                    <div className="space-y-0.5">
-                                                        <span className="block text-lg font-black text-gray-950">{formatINRFromPaise(monthlyEquivalent)}</span>
-                                                        <span className="block text-[9px] font-semibold text-gray-400">/month</span>
-                                                    </div>
-                                                );
-                                            })()}
-                                        </td>
-
-                                        {/* Growth Price (Highlighted) */}
-                                        <td className="px-4 py-3 text-center bg-emerald-50/5 border-l-2 border-r-2 border-emerald-500 border-b border-emerald-100/30">
-                                            {(() => {
-                                                const growthPlan = plans.find(p => p.id === 'growth') || FALLBACK_PLANS[1];
-                                                const monthlyEquivalent = getMonthlyEquivalent(growthPlan, interval);
-                                                return (
-                                                    <div className="space-y-0.5">
-                                                        <span className="block text-lg font-black text-emerald-600">{formatINRFromPaise(monthlyEquivalent)}</span>
-                                                        <span className="block text-[9px] font-bold text-emerald-500">/month</span>
-                                                    </div>
-                                                );
-                                            })()}
-                                        </td>
-
-                                        {/* Pro Price */}
-                                        <td className="px-4 py-3 text-center border-b border-gray-100">
-                                            {(() => {
-                                                const proPlan = plans.find(p => p.id === 'pro') || FALLBACK_PLANS[2];
-                                                const monthlyEquivalent = getMonthlyEquivalent(proPlan, interval);
-                                                return (
-                                                    <div className="space-y-0.5">
-                                                        <span className="block text-lg font-black text-gray-950">{formatINRFromPaise(monthlyEquivalent)}</span>
-                                                        <span className="block text-[9px] font-semibold text-gray-400">/month</span>
-                                                    </div>
-                                                );
-                                            })()}
-                                        </td>
-                                    </tr>
-
-                                    {/* Action Buttons Row */}
-                                    <tr>
-                                        {/* Empty Features Cell */}
-                                        <td className="px-4 py-3"></td>
-
-                                        {/* Starter Action */}
-                                        <td className="px-4 py-3 text-center align-middle">
-                                            {(() => {
-                                                const starterPlan = plans.find(p => p.id === 'starter') || FALLBACK_PLANS[0];
-                                                const current = isCurrentPlan(currentPlan, starterPlan) || String(activePlanId || '').toLowerCase().includes('starter');
-                                                const targetRank = getPlanRank(starterPlan);
-                                                const isDowngrade = activePlanRank > 0 && targetRank > 0 && targetRank < activePlanRank;
-                                                const scheduled = scheduledPlanId === starterPlan.id;
-                                                return (
-                                                    <button
-                                                        type="button"
-                                                        disabled={current || scheduled || upgrading === starterPlan.id}
-                                                        onClick={() => handleUpgrade(starterPlan)}
-                                                        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-[10px] font-bold text-gray-700 hover:bg-gray-50 transition disabled:opacity-60"
-                                                    >
-                                                        {upgrading === starterPlan.id ? '...' : getPlanActionLabel({ current, isDowngrade, scheduled, planName: 'Starter' })}
-                                                    </button>
-                                                );
-                                            })()}
-                                        </td>
-
-                                        {/* Growth Action (Highlighted) */}
-                                        <td className="px-4 py-3 text-center align-middle bg-emerald-50/5 border-l-2 border-r-2 border-b-2 border-emerald-500 rounded-b-xl">
-                                            {(() => {
-                                                const growthPlan = plans.find(p => p.id === 'growth') || FALLBACK_PLANS[1];
-                                                const current = isCurrentPlan(currentPlan, growthPlan) || String(activePlanId || '').toLowerCase().includes('growth');
-                                                const targetRank = getPlanRank(growthPlan);
-                                                const isDowngrade = activePlanRank > 0 && targetRank > 0 && targetRank < activePlanRank;
-                                                const scheduled = scheduledPlanId === growthPlan.id;
-                                                return (
-                                                    <button
-                                                        type="button"
-                                                        disabled={current || scheduled || upgrading === growthPlan.id}
-                                                        onClick={() => handleUpgrade(growthPlan)}
-                                                        className="w-full rounded-lg bg-[#128C7E] hover:bg-[#075E54] text-white px-3 py-1.5 text-[10px] font-bold transition shadow disabled:opacity-60"
-                                                    >
-                                                        {upgrading === growthPlan.id ? '...' : getPlanActionLabel({ current, isDowngrade, scheduled, planName: 'Growth' })}
-                                                    </button>
-                                                );
-                                            })()}
-                                        </td>
-
-                                        {/* Pro Action */}
-                                        <td className="px-4 py-3 text-center align-middle">
-                                            {(() => {
-                                                const proPlan = plans.find(p => p.id === 'pro') || FALLBACK_PLANS[2];
-                                                const current = isCurrentPlan(currentPlan, proPlan) || String(activePlanId || '').toLowerCase().includes('pro');
-                                                const targetRank = getPlanRank(proPlan);
-                                                const isDowngrade = activePlanRank > 0 && targetRank > 0 && targetRank < activePlanRank;
-                                                const scheduled = scheduledPlanId === proPlan.id;
-                                                return (
-                                                    <button
-                                                        type="button"
-                                                        disabled={current || scheduled || upgrading === proPlan.id}
-                                                        onClick={() => handleUpgrade(proPlan)}
-                                                        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-[10px] font-bold text-gray-700 hover:bg-gray-50 transition disabled:opacity-60"
-                                                    >
-                                                        {upgrading === proPlan.id ? '...' : getPlanActionLabel({ current, isDowngrade, scheduled, planName: 'Pro' })}
-                                                    </button>
-                                                );
-                                            })()}
-                                        </td>
-                                    </tr>
                                 </tbody>
                             </table>
                         </div>
@@ -1143,16 +1014,13 @@ export default function BillingPage() {
                 </section>
 
                 {/* GAP Pro & Enterprise All-in-One Ecosystem Banner */}
-                <section className="rounded-2xl border-2 border-emerald-500/30 bg-gradient-to-br from-neutral-900 via-neutral-950 to-black p-6 md:p-8 text-white shadow-xl relative overflow-hidden">
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-white/10">
+                <section className="rounded-lg border border-[#e8edf3] bg-white p-5 md:p-6">
+                    <div className="flex flex-col justify-between gap-4 border-b border-[#e8edf3] pb-5 md:flex-row md:items-center">
                         <div>
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-400 text-xs font-bold uppercase tracking-wider border border-emerald-500/30 mb-3">
-                                <Sparkles className="w-3.5 h-3.5" /> Full Growth Ecosystem
-                            </span>
-                            <h2 className="text-xl md:text-2xl font-extrabold text-white">
-                                Want WhatsApp + AI Calling + Telegram + Social + CRM in One Plan?
+                            <h2 className="text-lg font-semibold text-gray-900">
+                                Want WhatsApp + AI Calling + Telegram + Social + CRM in one plan?
                             </h2>
-                            <p className="mt-1.5 text-xs md:text-sm text-neutral-400 max-w-2xl">
+                            <p className="mt-1 max-w-2xl text-sm text-gray-500">
                                 Upgrade to GAP Pro or Enterprise to get WhatsApp bundled with AI Calling (up to 250 mins), Telegram, Instagram automation, and GAP CRM.
                             </p>
                         </div>
@@ -1160,74 +1028,80 @@ export default function BillingPage() {
                             href="https://getaipilot.in/pricing"
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-bold px-5 py-2.5 text-xs uppercase tracking-wider shadow-lg transition-all shrink-0"
+                            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full bg-[#0070d1] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#0064b7]"
                         >
-                            <span>View All Plans</span>
+                            <span>View all plans</span>
                             <ArrowRight className="h-4 w-4" />
                         </a>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
+                    <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
                         {/* GAP Pro */}
-                        <div className="rounded-xl border border-white/10 bg-white/5 p-5 flex flex-col justify-between">
+                        <div className="flex flex-col justify-between rounded-lg border border-[#e8edf3] bg-[#f5f7fa]/50 p-5">
                             <div>
-                                <div className="flex items-center justify-between">
-                                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">All-in-One Essential</span>
-                                    <span className="text-[11px] bg-white/10 px-2.5 py-0.5 rounded-full text-neutral-300">1, 3, 6 & 12 Mo</span>
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-medium text-[#0064b7]">All-in-one essential</span>
+                                    <span className="rounded-full border border-[#e8edf3] bg-white px-2.5 py-0.5 text-[11px] font-medium text-gray-600">
+                                        1, 3, 6 &amp; 12 mo
+                                    </span>
                                 </div>
-                                <h3 className="text-lg font-bold text-white mt-1">GAP Pro</h3>
+                                <h3 className="mt-1.5 text-lg font-semibold text-gray-900">GAP Pro</h3>
                                 <div className="mt-3 flex items-baseline gap-1.5">
-                                    <span className="text-2xl font-black text-white">₹4,999</span>
-                                    <span className="text-xs text-neutral-400">/month</span>
+                                    <span className="text-2xl font-semibold tabular-nums text-gray-900">₹4,999</span>
+                                    <span className="text-xs text-gray-500">/month</span>
                                 </div>
-                                <ul className="mt-4 space-y-2 text-xs text-neutral-300 border-t border-white/10 pt-4">
-                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 text-emerald-400" /> WhatsApp Growth Plan Included</li>
-                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 text-emerald-400" /> 100 AI Calling Minutes Included</li>
-                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 text-emerald-400" /> Telegram Lite Plan Included</li>
-                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 text-emerald-400" /> Social Pilot Lite Plan Included</li>
-                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 text-emerald-400" /> GAP CRM - 5 Users Included</li>
+                                <ul className="mt-4 space-y-2 border-t border-[#e8edf3] pt-4 text-xs text-gray-700">
+                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-[#0070d1]" /> WhatsApp Growth Plan included</li>
+                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-[#0070d1]" /> 100 AI calling minutes included</li>
+                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-[#0070d1]" /> Telegram Lite Plan included</li>
+                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-[#0070d1]" /> Social Pilot Lite Plan included</li>
+                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-[#0070d1]" /> GAP CRM — 5 users included</li>
                                 </ul>
                             </div>
                             <a
                                 href="https://getaipilot.in/pricing"
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="mt-5 inline-flex items-center justify-center gap-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold py-2 text-xs transition"
+                                className="mt-5 inline-flex h-10 items-center justify-center rounded-full border border-[#e8edf3] bg-white px-5 text-xs font-semibold text-gray-800 transition-colors hover:border-[#cfe5fb] hover:bg-[#eef7ff] hover:text-[#0064b7]"
                             >
                                 Upgrade to GAP Pro
                             </a>
                         </div>
 
                         {/* GAP Enterprise */}
-                        <div className="rounded-xl border-2 border-emerald-500 bg-gradient-to-b from-emerald-500/10 to-white/5 p-5 flex flex-col justify-between relative shadow-lg">
-                            <span className="absolute -top-3 right-4 rounded-full bg-emerald-500 px-3 py-0.5 text-[10px] font-black uppercase text-neutral-950">
-                                Most Popular
-                            </span>
+                        <div className="flex flex-col justify-between rounded-lg border border-[#0070d1] bg-[#eef7ff]/40 p-5">
                             <div>
-                                <div className="flex items-center justify-between">
-                                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">Full Power Enterprise</span>
-                                    <span className="text-[11px] bg-emerald-500/20 text-emerald-300 px-2.5 py-0.5 rounded-full font-bold">1, 3, 6 & 12 Mo</span>
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-xs font-medium text-[#0064b7]">Full power enterprise</span>
+                                        <span className="rounded-full bg-[#0070d1] px-2.5 py-0.5 text-[10px] font-semibold text-white">
+                                            Most popular
+                                        </span>
+                                    </div>
+                                    <span className="rounded-full border border-[#cfe5fb] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#0064b7]">
+                                        1, 3, 6 &amp; 12 mo
+                                    </span>
                                 </div>
-                                <h3 className="text-lg font-bold text-white mt-1">GAP Enterprise</h3>
+                                <h3 className="mt-1.5 text-lg font-semibold text-gray-900">GAP Enterprise</h3>
                                 <div className="mt-3 flex items-baseline gap-1.5">
-                                    <span className="text-2xl font-black text-white">₹8,999</span>
-                                    <span className="text-xs text-neutral-400">/month</span>
+                                    <span className="text-2xl font-semibold tabular-nums text-gray-900">₹8,999</span>
+                                    <span className="text-xs text-gray-500">/month</span>
                                 </div>
-                                <ul className="mt-4 space-y-2 text-xs text-neutral-300 border-t border-white/10 pt-4">
-                                    <li className="flex items-center gap-2 font-medium text-white"><Check className="h-3.5 w-3.5 text-emerald-400" /> <strong>WhatsApp Pro Plan</strong> Included</li>
-                                    <li className="flex items-center gap-2 font-medium text-white"><Check className="h-3.5 w-3.5 text-emerald-400" /> <strong>250 AI Calling Minutes</strong> Included Monthly</li>
-                                    <li className="flex items-center gap-2 font-medium text-white"><Check className="h-3.5 w-3.5 text-emerald-400" /> <strong>1 Dedicated Virtual Business Number</strong> Included</li>
-                                    <li className="flex items-center gap-2 font-medium text-white"><Check className="h-3.5 w-3.5 text-emerald-400" /> Telegram Pro Plan Included</li>
-                                    <li className="flex items-center gap-2 font-medium text-white"><Check className="h-3.5 w-3.5 text-emerald-400" /> Social Pilot Pro Plan Included</li>
-                                    <li className="flex items-center gap-2 font-medium text-white"><Check className="h-3.5 w-3.5 text-emerald-400" /> GAP CRM - 15 Users Included</li>
-                                    <li className="flex items-center gap-2 font-medium text-white"><Check className="h-3.5 w-3.5 text-emerald-400" /> 24/7 Dedicated Support</li>
+                                <ul className="mt-4 space-y-2 border-t border-[#cfe5fb] pt-4 text-xs text-gray-800">
+                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-[#0070d1]" /> <span className="font-semibold text-gray-900">WhatsApp Pro Plan</span> included</li>
+                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-[#0070d1]" /> <span className="font-semibold text-gray-900">250 AI calling minutes</span> included monthly</li>
+                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-[#0070d1]" /> <span className="font-semibold text-gray-900">1 dedicated virtual business number</span> included</li>
+                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-[#0070d1]" /> Telegram Pro Plan included</li>
+                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-[#0070d1]" /> Social Pilot Pro Plan included</li>
+                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-[#0070d1]" /> GAP CRM — 15 users included</li>
+                                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-[#0070d1]" /> 24/7 dedicated support</li>
                                 </ul>
                             </div>
                             <a
                                 href="https://getaipilot.in/pricing"
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="mt-5 inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-bold py-2 text-xs transition shadow-md"
+                                className="mt-5 inline-flex h-10 items-center justify-center rounded-full bg-[#0070d1] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#0064b7]"
                             >
                                 Upgrade to GAP Enterprise
                             </a>

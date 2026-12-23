@@ -1175,6 +1175,7 @@ export default function LiveChat() {
                         assigned_to: conv.assigned_to,
                         botEnabled: isGroupOrChannel ? false : conv.bot_enabled !== false,
                         assignedBotId: isGroupOrChannel ? null : (conv.assigned_bot_id || null),
+                        hasFailedMessage: Boolean(conv.has_failed_message),
                         profilePhotoUrl: getProfilePhotoUrl(conv.contact),
                         type: 'text'
                     };
@@ -3081,6 +3082,7 @@ export default function LiveChat() {
             favorites: activeChats.filter(chat => hasChatLabel(chat, 'favorite')).length,
             bot_enabled: activeChats.filter(chat => !isGroupOrChannelChat(chat) && chat.botEnabled !== false).length,
             bot_disabled: activeChats.filter(chat => !isGroupOrChannelChat(chat) && chat.botEnabled === false).length,
+            failed: chats.filter(chat => chat.hasFailedMessage).length,
             archived: chats.filter(chat => ['archived', 'closed'].includes(String(chat.status || '').toLowerCase())).length,
         }
     }, [chats])
@@ -3099,6 +3101,7 @@ export default function LiveChat() {
             if (chatFilter === 'favorites' && !hasChatLabel(chat, 'favorite')) return false
             if (chatFilter === 'bot_enabled' && (isGroupOrChannelChat(chat) || chat.botEnabled === false)) return false
             if (chatFilter === 'bot_disabled' && (isGroupOrChannelChat(chat) || chat.botEnabled !== false)) return false
+            if (chatFilter === 'failed' && !chat.hasFailedMessage) return false
             if (chatFilter === 'archived' && !['archived', 'closed'].includes(status)) return false
 
             if (!query) return true
@@ -3445,6 +3448,7 @@ export default function LiveChat() {
                                                 <p className="text-[11px] font-bold text-gray-400 px-4 mb-2.5 uppercase tracking-wider sm:hidden">Filter Chats</p>
                                                 {[
                                                     { id: 'favorites', label: 'Favourites' },
+                                                    { id: 'failed', label: 'Failed' },
                                                     { id: 'bot_disabled', label: 'AI Paused (Manual)' },
                                                     { id: 'archived', label: 'Archived' },
                                                     { id: 'assigned', label: 'Assigned' },

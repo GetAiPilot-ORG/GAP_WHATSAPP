@@ -252,18 +252,18 @@ export default function TeamMembers() {
                     <div className="flex flex-wrap items-center gap-2"><h1 className="text-[22px] font-semibold tracking-[-0.02em] text-slate-950">Team Members</h1><InfoHelp tutorial="team" /></div>
                     <p className="mt-1 text-[13px] text-slate-500">Manage your agents, availability, assignments and access</p>
                 </div>
-                {isAdmin && <button type="button" onClick={() => setIsInviteOpen(true)} className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-[#0b74c9] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#0867b4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"><UserPlus size={16} />Invite member</button>}
+                {isAdmin && <button data-tour="team-invite" type="button" onClick={() => setIsInviteOpen(true)} className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-[#0b74c9] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#0867b4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"><UserPlus size={16} />Invite member</button>}
             </div>
 
             {/* Stats Cards Section */}
-            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-gray-200 bg-gray-200 sm:grid-cols-4">
+            <div data-tour="team-stats" className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-gray-200 bg-gray-200 sm:grid-cols-4">
                 <SummaryCard icon={Users} title="Total Members" value={stats.total} helper="Registered workspace users" />
                 <SummaryCard icon={Activity} title="Online Agents" value={stats.onlineAgents} helper="Ready to accept chats" />
                 <SummaryCard icon={Clock} title="Offline Agents" value={stats.offlineAgents} helper="Away or inactive" />
                 <SummaryCard icon={Send} title="Assigned Chats" value={stats.totalAssignedChats} helper="Active customer conversations" />
             </div>
 
-            <div className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-3 sm:flex-row sm:items-center" aria-label="Team member filters">
+            <div data-tour="team-filters" className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-3 sm:flex-row sm:items-center" aria-label="Team member filters">
                 <div className="relative min-w-0 flex-1">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
                     <input type="search" aria-label="Search team members" value={searchQuery} onChange={event => setFilterParam('search', event.target.value)} placeholder="Search name or email" className="h-9 w-full rounded-md border border-gray-300 bg-white pl-9 pr-8 text-xs outline-none focus:border-[#0b74c9] focus:ring-1 focus:ring-[#0b74c9]" />
@@ -343,7 +343,7 @@ export default function TeamMembers() {
             ) : (
                 <>
                     {/* Desktop Table View */}
-                    <div className="hidden sm:block overflow-hidden border border-zinc-200 rounded-lg bg-white shadow-sm relative group">
+                    <div data-tour="team-list" className="hidden sm:block overflow-hidden border border-zinc-200 rounded-lg bg-white shadow-sm relative group">
 
 
 
