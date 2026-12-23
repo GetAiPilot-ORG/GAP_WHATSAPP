@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { HelpCircle, Map, MessageSquare } from 'lucide-react'
+import { HelpCircle, Map, MessageSquare, Compass } from 'lucide-react'
 import clsx from 'clsx'
 import { useOnboarding } from './onboardingContext'
 import WhatsAppMessagingGuideModal from '../components/WhatsAppMessagingGuideModal'
 
 export default function TourButton({ className = '', compact = false }) {
-    const { currentPageTour, isRunning, startCurrentPageTour } = useOnboarding()
+    const { currentPageTour, isRunning, startCurrentPageTour, startGlobalTour } = useOnboarding()
     const [open, setOpen] = useState(false)
     const [showGuideModal, setShowGuideModal] = useState(false)
     const menuRef = useRef(null)
@@ -76,6 +76,20 @@ export default function TourButton({ className = '', compact = false }) {
                             <span>
                                 <span className="block text-[14px] font-semibold text-[var(--fp-ink)]">Tour this page</span>
                                 <span className="block mt-0.5 text-[13px] text-[var(--fp-muted)]">See a quick guide to the current page.</span>
+                            </span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => run(startGlobalTour)}
+                            disabled={isRunning}
+                            className="flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left text-sm text-[var(--fp-ink)] transition-all hover:bg-[var(--fp-border)] active:bg-black/10 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                            <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-600 shadow-sm ring-1 ring-indigo-100">
+                                <Compass className="h-4 w-4" />
+                            </div>
+                            <span>
+                                <span className="block text-[14px] font-semibold text-[var(--fp-ink)]">Full workspace tour</span>
+                                <span className="block mt-0.5 text-[13px] text-[var(--fp-muted)]">Walk through navigation, modes, and alerts.</span>
                             </span>
                         </button>
                     </div>

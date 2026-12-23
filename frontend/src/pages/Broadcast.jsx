@@ -22,20 +22,100 @@ const STEPS = [
 ]
 
 function CampaignDeliveryCounts({ campaign, summary }) {
-    if (campaign.schema_version < 2 && !summary) {
-        return <span className="text-xs tabular-nums text-slate-600">{(campaign.results?.length ?? campaign.total_contacts ?? 0).toLocaleString()} recipients</span>;
+    const status = String(campaign.status || '').toLowerCase();
+    const isInProgress = ['processing', 'queued', 'paused', 'sending'].includes(status);
+
+    const total = Number(
+        summary?.total ??
+        campaign.total_contacts ??
+        campaign.results?.length ??
+        0
+    );
+
+    const sentRaw = Number(
+        campaign.sent_count ??
+        campaign.accepted_count ??
+        campaign.results?.length ??
+        0
+    );
+    const delivered = Number(summary?.delivered ?? campaign.delivered_count ?? 0);
+    const failed = Number(summary?.failed ?? campaign.failed_count ?? 0);
+    const cancelled = Number(campaign.cancelled_count ?? 0);
+    const read = Number(campaign.read_count ?? 0);
+    const unconfirmed = Number(summary?.unconfirmed ?? 0);
+
+    // Best processed estimate across both v1 & v2 campaigns
+    const processed = summary
+        ? Math.max(sentRaw, delivered + failed + unconfirmed)
+        : Math.max(sentRaw, delivered + failed + cancelled);
+    const remaining = Math.max(0, total - processed);
+    const percent = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
+
+    if (isInProgress) {
+        return (
+            <div className="min-w-[165px] space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                    <span className="font-semibold text-gray-900">
+                        {processed.toLocaleString()}
+                        {total > 0 ? (
+                            <span className="font-normal text-gray-500"> / {total.toLocaleString()} sent</span>
+                        ) : (
+                            <span className="font-normal text-gray-500"> sent</span>
+                        )}
+                    </span>
+                    {total > 0 && (
+                        <span className="text-[11px] font-medium text-[#0070d1]">{percent}%</span>
+                    )}
+                </div>
+
+                {total > 0 && (
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-200">
+                        <div
+                            className="h-full rounded-full bg-[#0070d1] transition-all duration-500"
+                            style={{ width: `${Math.max(percent, processed > 0 ? 3 : 0)}%` }}
+                        />
+                    </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] tabular-nums">
+                    {total > 0 && (
+                        <span className="font-medium text-amber-700">
+                            {remaining.toLocaleString()} left
+                        </span>
+                    )}
+                    {delivered > 0 && (
+                        <span className="text-emerald-700">
+                            {delivered.toLocaleString()} delivered
+                        </span>
+                    )}
+                    {failed > 0 && (
+                        <span className="text-rose-700">
+                            {failed.toLocaleString()} failed
+                        </span>
+                    )}
+                </div>
+            </div>
+        );
+    }
+
+    if (campaign.schema_version < 2 && !summary && delivered === 0 && failed === 0 && sentRaw === 0) {
+        return <span className="text-xs tabular-nums text-slate-600">{total.toLocaleString()} recipients</span>;
     }
 
     const counts = summary ? [
-        [summary.delivered, 'delivered', 'text-emerald-800'],
-        [summary.failed, 'failed', 'text-rose-700'],
-        ...(summary.unconfirmed > 0 ? [[summary.unconfirmed, 'unconfirmed', 'text-slate-600']] : []),
+        [delivered, 'delivered', 'text-emerald-800'],
+        [failed, 'failed', 'text-rose-700'],
+        ...(unconfirmed > 0 ? [[unconfirmed, 'unconfirmed', 'text-slate-600']] : []),
     ] : [
-        [campaign.accepted_count ?? campaign.sent_count ?? 0, 'accepted', 'text-slate-600'],
-        [campaign.delivered_count ?? 0, 'delivered', 'text-emerald-800'],
-        ...(campaign.read_count > 0 ? [[campaign.read_count, 'read', 'text-emerald-800']] : []),
-        [campaign.failed_count ?? 0, 'failed', 'text-rose-700'],
+        ...(sentRaw > 0 && delivered === 0 && failed === 0 ? [[sentRaw, 'sent', 'text-slate-600']] : []),
+        ...(delivered > 0 ? [[delivered, 'delivered', 'text-emerald-800']] : []),
+        ...(read > 0 ? [[read, 'read', 'text-emerald-800']] : []),
+        ...(failed > 0 ? [[failed, 'failed', 'text-rose-700']] : []),
     ];
+
+    if (counts.length === 0) {
+        return <span className="text-xs tabular-nums text-slate-600">{total.toLocaleString()} recipients</span>;
+    }
 
     return (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
@@ -1509,7 +1589,7 @@ export default function Broadcast({ defaultTab = 'new' }) {
                                                     <span className="mt-0.5 block text-slate-600">{format(new Date(camp.scheduled_at || camp.created_at), 'h:mm a')}{camp.scheduled_at && ' · Scheduled'}</span>
                                                 </td>
                                                 <td className="px-3 py-3">
-                                                    {camp.schema_version >= 2 || camp.status === 'completed' ? (
+                                                    {camp.schema_version >= 2 || ['processing', 'queued', 'paused', 'sending', 'completed', 'cancelled', 'failed'].includes(String(camp.status || '').toLowerCase()) ? (
                                                         <CampaignDeliveryCounts campaign={camp} summary={recipientReports[camp.id]?.summary} />
                                                     ) : <span className="text-gray-400 font-medium">-</span>}
                                                 </td>

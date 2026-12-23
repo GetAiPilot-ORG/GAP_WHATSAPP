@@ -959,3 +959,992 @@
   }
 }
 
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   TRUE DARK MODE (html.dark)
+   Palette: GitHub-inspired obsidian/slate canvas + GAP brand blue (#0070d1)
+   Leaves Light mode and Eye Comfort (.fp-night-light) completely untouched.
+   ═══════════════════════════════════════════════════════════════════════════ */
+html.dark {
+  color-scheme: dark;
+  --fp-surface: #0d1117;
+  --fp-soft: #161b22;
+  --fp-card: #161b22;
+  --fp-border: #262e3a;
+  --fp-ink: #e6edf3;
+  --fp-body: #9aa4b2;
+  --fp-muted: #7d8796;
+  background: var(--fp-surface);
+}
+
+html.dark body {
+  background: var(--fp-surface);
+  color: var(--fp-ink);
+}
+
+html.dark ::selection {
+  background: rgba(0, 112, 209, 0.45);
+  color: #ffffff;
+}
+
+/* Primary layout shells & page helpers */
+html.dark .fp-page {
+  background-color: #0d1117;
+}
+
+html.dark .fp-title {
+  color: #e6edf3;
+}
+
+html.dark .fp-subtitle {
+  color: #9aa4b2;
+}
+
+html.dark .fp-card {
+  background-color: #161b22;
+  border-color: #262e3a;
+}
+
+html.dark .fp-card-header {
+  border-color: #262e3a;
+}
+
+html.dark .fp-button-secondary {
+  background-color: #161b22;
+  border-color: #303a47;
+  color: #e6edf3;
+}
+
+html.dark .fp-button-secondary:hover {
+  background-color: #1f2732;
+}
+
+/* Base elevated & muted backgrounds across all pages */
+html.dark .bg-white,
+html.dark .bg-white\/95,
+html.dark .bg-white\/90,
+html.dark .bg-white\/80,
+html.dark .bg-white\/70,
+html.dark .bg-white\/60,
+html.dark .bg-white\/50 {
+  background-color: #161b22 !important;
+}
+
+html.dark .bg-gray-50,
+html.dark .bg-gray-50\/80,
+html.dark .bg-gray-50\/70,
+html.dark .bg-gray-50\/60,
+html.dark .bg-gray-50\/50,
+html.dark .bg-gray-50\/40,
+html.dark .bg-gray-50\/35,
+html.dark .bg-slate-50,
+html.dark .bg-slate-50\/80,
+html.dark .bg-slate-50\/70,
+html.dark .bg-slate-50\/60,
+html.dark .bg-slate-50\/50,
+html.dark .bg-slate-50\/40,
+html.dark .bg-zinc-50,
+html.dark .bg-neutral-50,
+html.dark .bg-\[\#f5f7fa\],
+html.dark .bg-\[\#f5f7fa\]\/60,
+html.dark .bg-\[\#f5f7fa\]\/50,
+html.dark .bg-\[\#f5f7fa\]\/40,
+html.dark .bg-\[\#f8fafc\],
+html.dark .bg-\[\#fafafa\] {
+  background-color: #11161d !important;
+}
+
+html.dark .bg-gray-100,
+html.dark .bg-gray-100\/80,
+html.dark .bg-gray-100\/60,
+html.dark .bg-slate-100,
+html.dark .bg-zinc-100,
+html.dark .bg-\[\#f0f2f5\] {
+  background-color: #1c232d !important;
+}
+
+html.dark .bg-gray-200,
+html.dark .bg-gray-200\/80,
+html.dark .bg-slate-200,
+html.dark .bg-\[\#e8edf3\] {
+  background-color: #262e3a !important;
+}
+
+/* Hover surface transitions */
+html.dark .hover\:bg-gray-50:hover,
+html.dark .hover\:bg-gray-50\/70:hover,
+html.dark .hover\:bg-gray-50\/60:hover,
+html.dark .hover\:bg-gray-50\/50:hover,
+html.dark .hover\:bg-slate-50:hover,
+html.dark .hover\:bg-slate-50\/70:hover,
+html.dark .hover\:bg-slate-50\/60:hover,
+html.dark .hover\:bg-\[\#f5f7fa\]\/50:hover,
+html.dark .hover\:bg-white:hover,
+html.dark .hover\:bg-white\/50:hover {
+  background-color: #1d2530 !important;
+}
+
+html.dark .hover\:bg-gray-100:hover,
+html.dark .hover\:bg-slate-100:hover {
+  background-color: #242d3a !important;
+}
+
+/* Borders & dividers */
+html.dark .border-gray-100,
+html.dark .border-gray-200,
+html.dark .border-gray-200\/80,
+html.dark .border-gray-200\/50,
+html.dark .border-slate-100,
+html.dark .border-slate-200,
+html.dark .border-slate-200\/80,
+html.dark .border-zinc-200,
+html.dark .border-\[\#e8edf3\],
+html.dark .divide-gray-100 > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-gray-200 > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-\[\#e8edf3\] > :not([hidden]) ~ :not([hidden]) {
+  border-color: #262e3a !important;
+}
+
+html.dark .border-gray-300,
+html.dark .border-slate-300 {
+  border-color: #354050 !important;
+}
+
+/* Typography hierarchy */
+html.dark .text-black,
+html.dark .text-gray-950,
+html.dark .text-gray-900,
+html.dark .text-slate-900,
+html.dark .text-neutral-900 {
+  color: #e6edf3 !important;
+}
+
+html.dark .text-gray-800,
+html.dark .text-gray-700,
+html.dark .text-slate-800,
+html.dark .text-slate-700,
+html.dark .text-neutral-700 {
+  color: #c9d1d9 !important;
+}
+
+html.dark .text-gray-600,
+html.dark .text-gray-500,
+html.dark .text-slate-600,
+html.dark .text-slate-500,
+html.dark .text-zinc-500,
+html.dark .text-neutral-500 {
+  color: #9aa4b2 !important;
+}
+
+html.dark .text-gray-400,
+html.dark .text-slate-400,
+html.dark .text-zinc-400,
+html.dark .text-neutral-400 {
+  color: #7d8796 !important;
+}
+
+html.dark .text-gray-300,
+html.dark .text-slate-300 {
+  color: #4f5968 !important;
+}
+
+/* Brand blue & indigo soft tints */
+html.dark .bg-\[\#eef7ff\],
+html.dark .bg-\[\#eef7ff\]\/70,
+html.dark .bg-\[\#eef7ff\]\/60,
+html.dark .bg-\[\#eef7ff\]\/40,
+html.dark .bg-blue-50,
+html.dark .bg-blue-50\/60,
+html.dark .bg-blue-50\/50,
+html.dark .bg-indigo-50,
+html.dark .bg-indigo-50\/50,
+html.dark .bg-indigo-50\/20 {
+  background-color: rgba(0, 112, 209, 0.16) !important;
+}
+
+html.dark .hover\:bg-\[\#eef7ff\]:hover,
+html.dark .hover\:bg-\[\#eef7ff\]\/40:hover,
+html.dark .hover\:bg-blue-50:hover {
+  background-color: rgba(0, 112, 209, 0.24) !important;
+}
+
+html.dark .border-\[\#cfe5fb\],
+html.dark .border-blue-100,
+html.dark .border-blue-200,
+html.dark .border-indigo-100,
+html.dark .border-indigo-200 {
+  border-color: rgba(56, 152, 255, 0.35) !important;
+}
+
+html.dark .text-\[\#0064b7\],
+html.dark .text-blue-700,
+html.dark .text-blue-600,
+html.dark .text-indigo-700,
+html.dark .text-indigo-600 {
+  color: #6cb6ff !important;
+}
+
+/* Semantic status tints */
+html.dark .bg-emerald-50,
+html.dark .bg-emerald-50\/50,
+html.dark .bg-green-50,
+html.dark .bg-green-100,
+html.dark .bg-emerald-100,
+html.dark .bg-\[\#E7F8EE\],
+html.dark .bg-\[\#F7FDF9\],
+html.dark .bg-\[\#F4FBF6\],
+html.dark .bg-\[\#F0FBF4\] {
+  background-color: rgba(34, 197, 94, 0.14) !important;
+}
+
+html.dark .border-emerald-200,
+html.dark .border-emerald-200\/70,
+html.dark .border-emerald-200\/80,
+html.dark .border-green-200 {
+  border-color: rgba(34, 197, 94, 0.3) !important;
+}
+
+html.dark .text-emerald-800,
+html.dark .text-emerald-700,
+html.dark .text-green-700,
+html.dark .text-\[\#075E54\] {
+  color: #4ade80 !important;
+}
+
+html.dark .bg-amber-50,
+html.dark .bg-amber-50\/80,
+html.dark .bg-amber-50\/70,
+html.dark .bg-amber-100,
+html.dark .bg-yellow-50,
+html.dark .bg-yellow-100 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+
+html.dark .border-amber-200,
+html.dark .border-amber-200\/80,
+html.dark .border-amber-200\/90 {
+  border-color: rgba(245, 158, 11, 0.32) !important;
+}
+
+html.dark .text-amber-950,
+html.dark .text-amber-900,
+html.dark .text-amber-800,
+html.dark .text-amber-700,
+html.dark .text-yellow-700 {
+  color: #fbbf24 !important;
+}
+
+html.dark .bg-red-50,
+html.dark .bg-red-100,
+html.dark .bg-rose-50,
+html.dark .bg-rose-50\/70,
+html.dark .bg-orange-50 {
+  background-color: rgba(244, 63, 94, 0.14) !important;
+}
+
+html.dark .border-red-200,
+html.dark .border-rose-200,
+html.dark .border-rose-200\/80 {
+  border-color: rgba(244, 63, 94, 0.32) !important;
+}
+
+html.dark .text-red-700,
+html.dark .text-red-600,
+html.dark .text-rose-800,
+html.dark .text-rose-700,
+html.dark .text-rose-600,
+html.dark .text-orange-700 {
+  color: #fb7185 !important;
+}
+
+/* Form controls */
+html.dark input:not([type='checkbox']):not([type='radio']):not([type='range']),
+html.dark textarea,
+html.dark select,
+html.dark .fp-input,
+html.dark .field-input {
+  background-color: #0f141b;
+  border-color: #303a47;
+  color: #e6edf3;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #6e7a8a;
+}
+
+html.dark option {
+  background-color: #161b22;
+  color: #e6edf3;
+}
+
+/* WhatsApp LiveChat bubbles & canvas */
+html.dark .wa-bubble-in {
+  background: #202c33 !important;
+  color: #e9edef;
+}
+
+html.dark .wa-bubble-out {
+  background: #005c4b !important;
+  color: #e9edef;
+}
+
+html.dark .wa-bubble-tail-in::after {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg viewBox='0 0 8 13' width='8' height='13' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='%23202c33' d='M1.533 3.568L8 12.193V1H2.812C1.042 1 .474 2.156 1.533 3.568z'/%3E%3C/svg%3E");
+}
+
+html.dark .wa-bubble-tail-out::after {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg viewBox='0 0 8 13' width='8' height='13' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='%23005c4b' d='M5.188 1H0v11.193l6.467-8.625C7.526 2.156 6.958 1 5.188 1z'/%3E%3C/svg%3E");
+}
+
+html.dark .wa-template-canvas,
+html.dark .meta-library-chat {
+  background-color: #0b141a;
+  border-color: #262e3a;
+  background-image: none;
+}
+
+/* Apple-select, template cards, FlowBuilder cards & tour popovers */
+html.dark .apple-select-trigger {
+  background-color: #161b22 !important;
+  border-color: #303a47 !important;
+  color: #e6edf3 !important;
+}
+
+html.dark .apple-select-dropdown {
+  background-color: rgba(22, 27, 34, 0.96) !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+html.dark .apple-select-option {
+  color: #c9d1d9 !important;
+}
+
+html.dark .apple-select-option:hover {
+  background-color: rgba(255, 255, 255, 0.06) !important;
+  color: #e6edf3 !important;
+}
+
+html.dark .meta-template-card,
+html.dark .fb-premium-card {
+  background-color: #161b22 !important;
+  border-color: #262e3a !important;
+}
+
+html.dark .fb-btn-outline {
+  background-color: #161b22 !important;
+  border-color: #303a47 !important;
+  color: #e6edf3 !important;
+}
+
+html.dark .gap-driver-popover {
+  background-color: #161b22;
+  border-color: #303a47;
+  color: #e6edf3;
+}
+
+html.dark .gap-driver-popover .driver-popover-description {
+  color: #9aa4b2;
+}
+
+/* Scrollbars */
+html.dark .custom-scrollbar::-webkit-scrollbar-thumb,
+html.dark .wa-chat-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+}
+
+html.dark .custom-scrollbar::-webkit-scrollbar-thumb:hover,
+html.dark .wa-chat-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+/* Extended dark mode fixes: arbitrary hex text, deep colored text, light gradients */
+html.dark .text-\[\#111b21\],
+html.dark .text-\[\#1d1d1f\],
+html.dark .text-\[\#3b4a54\] {
+  color: #e6edf3 !important;
+}
+
+html.dark .text-\[\#54656f\],
+html.dark .text-\[\#667781\] {
+  color: #9aa4b2 !important;
+}
+
+html.dark .text-\[\#8696a0\] {
+  color: #7d8796 !important;
+}
+
+html.dark .text-blue-800,
+html.dark .text-blue-900,
+html.dark .text-blue-950,
+html.dark .text-indigo-800,
+html.dark .text-indigo-900,
+html.dark .text-sky-700,
+html.dark .text-sky-900 {
+  color: #79c0ff !important;
+}
+
+html.dark .text-emerald-900,
+html.dark .text-emerald-950,
+html.dark .text-green-800,
+html.dark .text-green-900,
+html.dark .text-green-950,
+html.dark .text-teal-700,
+html.dark .text-teal-800 {
+  color: #4ade80 !important;
+}
+
+html.dark .text-purple-700,
+html.dark .text-purple-800,
+html.dark .text-purple-900,
+html.dark .text-violet-700,
+html.dark .text-\[\#9333ea\] {
+  color: #c4b5fd !important;
+}
+
+html.dark .text-yellow-800,
+html.dark .text-orange-800 {
+  color: #fbbf24 !important;
+}
+
+html.dark .text-red-800,
+html.dark .text-red-900,
+html.dark .text-rose-800,
+html.dark .text-pink-700 {
+  color: #fda4af !important;
+}
+
+/* Override light Tailwind gradient stops so cards never render pale strips */
+html.dark .from-white,
+html.dark .from-slate-50,
+html.dark .from-gray-50,
+html.dark .from-indigo-50,
+html.dark .from-blue-50,
+html.dark .from-emerald-50,
+html.dark .from-amber-50,
+html.dark .via-white,
+html.dark .via-slate-50,
+html.dark .via-indigo-50,
+html.dark .via-amber-50,
+html.dark .to-white,
+html.dark .to-indigo-50,
+html.dark .to-blue-50,
+html.dark .to-emerald-50 {
+  --tw-gradient-from: #161b22 var(--tw-gradient-from-position) !important;
+  --tw-gradient-via: #161b22 var(--tw-gradient-via-position) !important;
+  --tw-gradient-to: #161b22 var(--tw-gradient-to-position) !important;
+}
+
+/* Neutralize washed-out border highlights in dark mode */
+html.dark .border-purple-200,
+html.dark .border-teal-200,
+html.dark .border-sky-200 {
+  border-color: #303a47 !important;
+}
+
+/* Make primary action cards (e.g. Billing Details) pop gently against #161b22 */
+html.dark .bg-gray-900,
+html.dark .bg-neutral-900 {
+  background-color: #1f2732 !important;
+  border-color: #354050 !important;
+}
+
+/* Recharts dark tooltip & grid lines */
+html.dark .recharts-cartesian-grid line {
+  stroke: #262e3a !important;
+}
+html.dark .recharts-text {
+  fill: #9aa4b2 !important;
+}
+
+/* App-wide dark mode hover & ring polish (catches ALL /opacity variants like /80, /60, /40) */
+html.dark [class*="hover:bg-white"]:hover,
+html.dark [class*="hover:bg-gray-50"]:hover,
+html.dark [class*="hover:bg-slate-50"]:hover,
+html.dark [class*="hover:bg-zinc-50"]:hover,
+html.dark [class*="hover:bg-neutral-50"]:hover,
+html.dark [class*="hover:bg-[#f5f7fa]"]:hover {
+  background-color: #1c2430 !important;
+}
+
+html.dark [class*="hover:bg-gray-100"]:hover,
+html.dark [class*="hover:bg-slate-100"]:hover,
+html.dark [class*="hover:bg-zinc-100"]:hover,
+html.dark [class*="hover:bg-gray-200"]:hover,
+html.dark [class*="hover:bg-slate-200"]:hover {
+  background-color: #252f3d !important;
+}
+
+html.dark [class*="hover:bg-blue-50"]:hover,
+html.dark [class*="hover:bg-blue-100"]:hover,
+html.dark [class*="hover:bg-indigo-50"]:hover,
+html.dark [class*="hover:bg-[#eef7ff]"]:hover {
+  background-color: rgba(0, 112, 209, 0.24) !important;
+}
+
+html.dark [class*="hover:bg-emerald-50"]:hover,
+html.dark [class*="hover:bg-emerald-100"]:hover,
+html.dark [class*="hover:bg-green-50"]:hover,
+html.dark [class*="hover:bg-green-100"]:hover {
+  background-color: rgba(34, 197, 94, 0.22) !important;
+}
+
+html.dark [class*="hover:bg-amber-50"]:hover,
+html.dark [class*="hover:bg-amber-100"]:hover {
+  background-color: rgba(245, 158, 11, 0.22) !important;
+}
+
+html.dark [class*="hover:bg-red-50"]:hover,
+html.dark [class*="hover:bg-red-100"]:hover,
+html.dark [class*="hover:bg-rose-50"]:hover,
+html.dark [class*="hover:bg-rose-100"]:hover {
+  background-color: rgba(244, 63, 94, 0.22) !important;
+}
+
+/* Fix glaring white Tailwind ring outlines in dark mode */
+html.dark [class*="ring-gray-100"],
+html.dark [class*="ring-gray-200"],
+html.dark [class*="ring-gray-300"],
+html.dark [class*="ring-slate-100"],
+html.dark [class*="ring-slate-200"],
+html.dark [class*="ring-slate-300"],
+html.dark [class*="ring-zinc-200"],
+html.dark [class*="ring-neutral-200"] {
+  --tw-ring-color: #262e3a !important;
+}
+
+/* Fix light translucent status/card borders with /opacity */
+html.dark [class*="border-slate-200/"],
+html.dark [class*="border-gray-200/"],
+html.dark [class*="border-gray-100/"] {
+  border-color: #262e3a !important;
+}
+
+html.dark [class*="border-blue-200/"] {
+  border-color: rgba(56, 152, 255, 0.35) !important;
+}
+
+html.dark [class*="border-emerald-200/"] {
+  border-color: rgba(34, 197, 94, 0.3) !important;
+}
+
+html.dark [class*="border-rose-200/"],
+html.dark [class*="border-red-200/"] {
+  border-color: rgba(244, 63, 94, 0.32) !important;
+}
+
+html.dark [class*="border-amber-200/"] {
+  border-color: rgba(245, 158, 11, 0.32) !important;
+}
+
+/* Subtle dark treatment for selected sidebar sub-item & table expanded panels */
+html.dark aside a[class*="bg-gray-100"],
+html.dark aside a[class*="bg-slate-100"],
+html.dark aside a[class*="bg-gray-200"] {
+  background-color: #1c2430 !important;
+  color: #e6edf3 !important;
+}
+
+/* WhatsApp preview frames, arbitrary cream/mint surfaces & /opacity tinted bgs */
+html.dark [class*="bg-[#f4f2ed]"],
+html.dark [class*="bg-[#efeae2]"],
+html.dark [class*="bg-[#e9e3db]"],
+html.dark [class*="bg-[#e5ddd5]"] {
+  background-color: #0b141a !important;
+}
+
+html.dark [class*="bg-[#e8f4ee]"],
+html.dark [class*="bg-[#e7f8ee]"],
+html.dark [class*="bg-[#e8f5e9]"],
+html.dark [class*="bg-[#f0fbf4]"],
+html.dark [class*="bg-[#f4fbf6]"],
+html.dark [class*="bg-[#f7fdf9]"] {
+  background-color: #16221e !important;
+}
+
+html.dark [class*="bg-[#f5faff]"],
+html.dark [class*="bg-[#f0f7ff]"],
+html.dark [class*="bg-[#f7f9fc]"],
+html.dark [class*="bg-[#f8fafb]"],
+html.dark [class*="bg-[#fbfcfd]"] {
+  background-color: #111822 !important;
+}
+
+/* Wildcard catch for ALL translucent light tint backgrounds (e.g. bg-blue-50/40) */
+html.dark [class*="bg-blue-50/"],
+html.dark [class*="bg-indigo-50/"],
+html.dark [class*="bg-[#eef7ff]/"] {
+  background-color: rgba(0, 112, 209, 0.16) !important;
+}
+
+html.dark [class*="bg-emerald-50/"],
+html.dark [class*="bg-green-50/"] {
+  background-color: rgba(34, 197, 94, 0.14) !important;
+}
+
+html.dark [class*="bg-amber-50/"],
+html.dark [class*="bg-yellow-50/"] {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+
+html.dark [class*="bg-red-50/"],
+html.dark [class*="bg-rose-50/"] {
+  background-color: rgba(244, 63, 94, 0.14) !important;
+}
+
+html.dark [class*="hover:text-black"]:hover {
+  color: #e6edf3 !important;
+}
+
+html.dark [class*="hover:border-[#b9dcfb]"]:hover,
+html.dark [class*="hover:border-[#cfe5fb]"]:hover {
+  border-color: rgba(56, 152, 255, 0.45) !important;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   COHESIVE DARK MODE PASS — LiveChat wallpaper + all remaining light hex bgs
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Official WhatsApp Web dark doodle wallpaper (invert light beige PNG + subtle opacity) */
+html.dark [class*="bg-[url('https://user-images.githubusercontent.com/15075759"] {
+  filter: invert(1) brightness(0.9) !important;
+  opacity: 0.055 !important;
+}
+
+/* Loading overlay inside LiveChat */
+html.dark [class*="bg-[#efeae2]/"] {
+  background-color: rgba(11, 20, 26, 0.85) !important;
+}
+
+/* Remaining light neutral arbitrary hex backgrounds found across all pages */
+html.dark [class*="bg-[#fffbfa]"],
+html.dark [class*="bg-[#f8f9fa]"],
+html.dark [class*="bg-[#f5f6f6]"],
+html.dark [class*="bg-[#fdfdfd]"],
+html.dark [class*="bg-[#f8faf9]"],
+html.dark [class*="bg-[#f7f8fa]"],
+html.dark [class*="bg-[#f6f8fb]"],
+html.dark [class*="bg-[#f6f7f8]"],
+html.dark [class*="bg-[#f5f6f8]"],
+html.dark [class*="bg-[#f5f1eb]"] {
+  background-color: #161b22 !important;
+}
+
+/* Remaining pastel blue/indigo/sky hex chips */
+html.dark [class*="bg-[#e7f3fa]"],
+html.dark [class*="bg-[#e0f2fe]"],
+html.dark [class*="bg-[#e0e7ff]"],
+html.dark [class*="bg-[#d4e9f7]"],
+html.dark .bg-sky-50,
+html.dark .bg-cyan-50,
+html.dark .bg-blue-100,
+html.dark .bg-indigo-100,
+html.dark [class*="bg-blue-100/"],
+html.dark [class*="bg-indigo-100/"] {
+  background-color: rgba(0, 112, 209, 0.18) !important;
+}
+
+/* Remaining pastel green/emerald/teal hex chips (e.g. LiveChat outgoing / pills) */
+html.dark [class*="bg-[#eaf8f1]"],
+html.dark [class*="bg-[#d1fae5]"],
+html.dark .bg-teal-50,
+html.dark [class*="bg-emerald-100/"],
+html.dark [class*="bg-green-100/"] {
+  background-color: rgba(34, 197, 94, 0.16) !important;
+}
+
+html.dark [class*="bg-[#d9fdd3]"] {
+  background-color: #005c4b !important;
+  color: #e9edef !important;
+}
+
+/* Remaining pastel purple/violet hex chips */
+html.dark [class*="bg-[#fae8ff]"],
+html.dark [class*="bg-[#f3e8ff]"],
+html.dark .bg-purple-50,
+html.dark .bg-violet-50 {
+  background-color: rgba(139, 92, 246, 0.16) !important;
+}
+
+/* Remaining pastel rose/red/amber hex chips & banners */
+html.dark [class*="bg-[#fee2e2]"],
+html.dark [class*="bg-rose-100/"],
+html.dark [class*="bg-red-100/"],
+html.dark .bg-rose-100 {
+  background-color: rgba(244, 63, 94, 0.18) !important;
+}
+
+html.dark [class*="bg-[#fef3c7]"],
+html.dark [class*="bg-amber-100/"] {
+  background-color: rgba(245, 158, 11, 0.18) !important;
+}
+
+/* Matching translucent soft borders */
+html.dark .border-rose-100,
+html.dark .border-red-100,
+html.dark [class*="border-rose-100/"],
+html.dark [class*="border-red-100/"] {
+  border-color: rgba(244, 63, 94, 0.3) !important;
+}
+
+html.dark .border-amber-100,
+html.dark [class*="border-amber-100/"],
+html.dark [class*="border-amber-300/"] {
+  border-color: rgba(245, 158, 11, 0.32) !important;
+}
+
+html.dark .border-emerald-100,
+html.dark .border-green-100,
+html.dark [class*="border-emerald-100/"] {
+  border-color: rgba(34, 197, 94, 0.28) !important;
+}
+
+html.dark [class*="border-white/"] {
+  border-color: #262e3a !important;
+}
+
+/* Smooth dark bottom-composer card elevation */
+html.dark .shadow-sm {
+  box-shadow: none;
+}
+
+/* Keep View Rules / secondary dark buttons clearly distinct */
+html.dark button.bg-gray-900,
+html.dark button.bg-slate-900 {
+  background-color: #252f3d !important;
+  border: 1px solid #384456 !important;
+  color: #e6edf3 !important;
+}
+
+html.dark button.bg-gray-900:hover,
+html.dark button.bg-slate-900:hover {
+  background-color: #2e3a4c !important;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   DARK MODE COMPLETE PASS — FlowBuilder, TeamMembers, BotAgents, Modals
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Missed 950 / zinc / neutral dark text classes */
+html.dark .text-slate-950,
+html.dark .text-zinc-950,
+html.dark .text-zinc-900,
+html.dark .text-neutral-950,
+html.dark .text-neutral-800 {
+  color: #e6edf3 !important;
+}
+
+html.dark .text-zinc-800,
+html.dark .text-zinc-700,
+html.dark .text-neutral-700 {
+  color: #c9d1d9 !important;
+}
+
+html.dark .text-zinc-600,
+html.dark .text-neutral-600 {
+  color: #9aa4b2 !important;
+}
+
+/* Headings inside dark cards (guards against any inherited dark ink) */
+html.dark h1,
+html.dark h2,
+html.dark h3 {
+  color: #e6edf3;
+}
+
+/* Missed zinc / neutral / 300 / opacity light surfaces */
+html.dark [class*="bg-zinc-50"],
+html.dark [class*="bg-neutral-50"],
+html.dark [class*="bg-gray-50/"],
+html.dark [class*="bg-slate-50/"] {
+  background-color: #11161d !important;
+}
+
+html.dark [class*="bg-zinc-100"],
+html.dark [class*="bg-neutral-100"],
+html.dark [class*="bg-gray-100/"],
+html.dark [class*="bg-slate-100/"] {
+  background-color: #1c232d !important;
+}
+
+html.dark [class*="bg-zinc-200"],
+html.dark [class*="bg-neutral-200"],
+html.dark [class*="bg-gray-200/"],
+html.dark [class*="bg-slate-200/"],
+html.dark .bg-gray-300,
+html.dark .bg-slate-300,
+html.dark .bg-zinc-300 {
+  background-color: #262e3a !important;
+}
+
+/* Disabled gray buttons (e.g. AI Agents "Click here to create first agent") */
+html.dark button:disabled[class*="disabled:bg-gray-400"],
+html.dark button:disabled[class*="disabled:bg-slate-400"],
+html.dark button:disabled[class*="disabled:bg-gray-300"] {
+  background-color: #262e3a !important;
+  color: #8b949e !important;
+  border: 1px solid #354050 !important;
+}
+
+/* Translucent white overlays / pills (My Profile modal, Upgrade card, Drawer chips) */
+html.dark .bg-white\/40,
+html.dark .bg-white\/30,
+html.dark .bg-white\/20,
+html.dark .bg-white\/85,
+html.dark .bg-white\/75,
+html.dark .bg-white\/65 {
+  background-color: #1c232d !important;
+}
+
+/* Remaining light dividers & borders (zinc / slate / gray) */
+html.dark [class*="divide-zinc-"] > :not([hidden]) ~ :not([hidden]),
+html.dark [class*="divide-slate-"] > :not([hidden]) ~ :not([hidden]),
+html.dark [class*="divide-gray-"] > :not([hidden]) ~ :not([hidden]),
+html.dark [class*="border-zinc-"] {
+  border-color: #262e3a !important;
+}
+
+/* Remaining light Tailwind gradient stops */
+html.dark [class*="from-gray-100"],
+html.dark [class*="from-zinc-50"],
+html.dark [class*="from-zinc-100"],
+html.dark [class*="via-gray-50"],
+html.dark [class*="via-gray-100"],
+html.dark [class*="via-zinc-50"],
+html.dark [class*="to-gray-50"],
+html.dark [class*="to-gray-100"],
+html.dark [class*="to-slate-50"],
+html.dark [class*="to-slate-100"],
+html.dark [class*="to-zinc-50"],
+html.dark [class*="to-zinc-100"] {
+  --tw-gradient-from: #161b22 var(--tw-gradient-from-position) !important;
+  --tw-gradient-via: #161b22 var(--tw-gradient-via-position) !important;
+  --tw-gradient-to: #161b22 var(--tw-gradient-to-position) !important;
+}
+
+/* FlowBuilder ReactFlow Canvas, Dot Grid, Controls & MiniMap */
+html.dark .flow-canvas,
+html.dark .react-flow {
+  background-color: #0d1117 !important;
+}
+
+html.dark .flow-canvas .react-flow__background circle,
+html.dark .react-flow__background circle {
+  fill: #262e3a !important;
+}
+
+html.dark .flow-canvas .react-flow__background path,
+html.dark .react-flow__background path {
+  stroke: #262e3a !important;
+}
+
+html.dark .flow-canvas .react-flow__controls,
+html.dark .react-flow__controls {
+  background-color: #161b22 !important;
+  border: 1px solid #262e3a !important;
+  box-shadow: none !important;
+}
+
+html.dark .flow-canvas .react-flow__controls-button,
+html.dark .react-flow__controls-button {
+  background-color: #161b22 !important;
+  border-bottom-color: #262e3a !important;
+  color: #e6edf3 !important;
+  fill: #e6edf3 !important;
+}
+
+html.dark .flow-canvas .react-flow__controls-button svg,
+html.dark .react-flow__controls-button svg {
+  fill: #e6edf3 !important;
+}
+
+html.dark .flow-canvas .react-flow__controls-button:hover,
+html.dark .react-flow__controls-button:hover {
+  background-color: #252f3d !important;
+}
+
+html.dark .flow-canvas .react-flow__minimap,
+html.dark .react-flow__minimap {
+  background-color: #11161d !important;
+  border: 1px solid #262e3a !important;
+}
+
+html.dark .react-flow__minimap-mask {
+  fill: rgba(13, 17, 23, 0.72) !important;
+}
+
+html.dark .react-flow__attribution {
+  background-color: rgba(22, 27, 34, 0.85) !important;
+  color: #7d8796 !important;
+}
+
+html.dark .react-flow__attribution a {
+  color: #9aa4b2 !important;
+}
+
+/* Fix FlowBuilder quick-reply & card headings */
+html.dark .react-flow__edge-path {
+  stroke: #4f5d70;
+}
+
+/* Make Toggle Switch off-state visible on dark cards */
+html.dark [role="switch"][aria-checked="false"] {
+  background-color: #303a47 !important;
+}
+
+/* My Profile modal & neutral surface/border opacity fixes */
+html.dark [class*="bg-[#fafafa]"],
+html.dark [class*="bg-[#f5f7fa]/"],
+html.dark [class*="bg-[#f8fafc]/"],
+html.dark [class*="bg-[#f0f2f5]/"] {
+  background-color: #11161d !important;
+}
+
+html.dark [class*="border-neutral-100"],
+html.dark [class*="border-neutral-200"],
+html.dark [class*="border-neutral-300"] {
+  border-color: #262e3a !important;
+}
+
+html.dark [class*="ring-white"] {
+  --tw-ring-color: #161b22 !important;
+}
+
+html.dark button.bg-neutral-950,
+html.dark button.bg-neutral-900 {
+  background-color: #0070d1 !important;
+  border-color: #0070d1 !important;
+  color: #ffffff !important;
+}
+
+html.dark button.bg-neutral-950:hover,
+html.dark button.bg-neutral-900:hover {
+  background-color: #0064b7 !important;
+}
+
+/* Missed dark callout text (indigo-950, red-950, blue-950/opacity) */
+html.dark .text-indigo-950,
+html.dark [class*="text-indigo-900/"],
+html.dark [class*="text-indigo-950/"],
+html.dark [class*="text-blue-950/"],
+html.dark [class*="text-blue-900/"] {
+  color: #a5d6ff !important;
+}
+
+html.dark .text-red-950,
+html.dark [class*="text-red-900/"],
+html.dark [class*="text-rose-900/"] {
+  color: #fda4af !important;
+}
+
+html.dark [class*="text-amber-900/"],
+html.dark [class*="text-amber-950/"] {
+  color: #fde68a !important;
+}
+
+html.dark [class*="text-emerald-900/"],
+html.dark [class*="text-green-900/"] {
+  color: #86efac !important;
+}

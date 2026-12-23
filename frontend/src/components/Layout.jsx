@@ -2,7 +2,7 @@ import { Outlet, Navigate, Link, useNavigate, useLocation } from 'react-router-d
 import { useEffect, useMemo, useState, useRef } from 'react'
 import Sidebar from './Sidebar'
 import Modal from './Modal'
-import { Bell, User, LogOut, AlertCircle, Save, Loader2, Mail, Shield, ExternalLink, Menu, Moon, SunMedium, X, CheckCircle2, AlertTriangle, Check, Sparkles, ArrowRight, Megaphone } from 'lucide-react'
+import { Bell, User, LogOut, AlertCircle, Save, Loader2, Mail, Shield, ExternalLink, Menu, Moon, SunMedium, Eye, X, CheckCircle2, AlertTriangle, Check, Sparkles, ArrowRight, Megaphone } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { OnboardingProvider } from '../onboarding/OnboardingProvider'
 import TourButton from '../onboarding/TourButton'
@@ -11,6 +11,18 @@ import { supabase } from '../supabaseClient'
 import { API_BASE } from '../config/api'
 
 const NIGHT_LIGHT_KEY = 'gap_night_light_enabled'
+const APPEARANCE_MODE_KEY = 'gap_appearance_mode'
+const APPEARANCE_MODES = ['light', 'night', 'dark']
+
+function readInitialAppearanceMode() {
+    try {
+        const stored = localStorage.getItem(APPEARANCE_MODE_KEY)
+        if (APPEARANCE_MODES.includes(stored)) return stored
+        return localStorage.getItem(NIGHT_LIGHT_KEY) === 'true' ? 'night' : 'light'
+    } catch {
+        return 'light'
+    }
+}
 
 export default function Layout() {
     const { user, userRole, loading, isProfileLoading, memberProfile, signOut, updateMyProfile, apiCall, updateMyOnlineStatus, setMemberProfile } = useAuth()
@@ -24,7 +36,7 @@ export default function Layout() {
     const [profileError, setProfileError] = useState('')
     const [profileDraft, setProfileDraft] = useState({ name: '', avatar_color: '#4f46e5' })
     const [isMobileNavOpen, setIsMobileNavOpen] = useState(false)
-    const [isNightLight, setIsNightLight] = useState(() => localStorage.getItem(NIGHT_LIGHT_KEY) === 'true')
+    const [appearanceMode, setAppearanceMode] = useState(readInitialAppearanceMode)
     const handleStatusToggle = async () => {
         if (!memberProfile) return
         const nextStatus = !memberProfile.is_online
@@ -615,10 +627,19 @@ export default function Layout() {
     }, [location.pathname])
 
     useEffect(() => {
-        document.documentElement.classList.toggle('fp-night-light', isNightLight)
-        localStorage.setItem(NIGHT_LIGHT_KEY, String(isNightLight))
-        localStorage.removeItem('gap_appearance_mode')
-    }, [isNightLight])
+        const root = document.documentElement
+        const isNight = appearanceMode === 'night'
+        const isDark = appearanceMode === 'dark'
+        root.classList.toggle('fp-night-light', isNight)
+        root.classList.toggle('dark', isDark)
+        root.dataset.theme = appearanceMode
+        try {
+            localStorage.setItem(APPEARANCE_MODE_KEY, appearanceMode)
+            localStorage.setItem(NIGHT_LIGHT_KEY, String(isNight))
+        } catch {
+            // Ignore storage errors
+        }
+    }, [appearanceMode])
 
     const isAgent = userRole === 'agent';
     const subStatus = user?.subscription_status || memberProfile?.subscription?.status || 'inactive';
@@ -866,33 +887,57 @@ export default function Layout() {
                                     </div>
                                 </button>
                             )}
-                            <div className="relative hidden md:block">
-                                <button
-                                    type="button"
-                                    onClick={() => setIsNightLight(prev => !prev)}
-                                    className={`relative inline-flex h-9 w-[86px] items-center rounded-full border p-1 transition-all duration-300 ease-out ${isNightLight
-                                        ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                                        : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
-                                        }`}
-                                    aria-label={isNightLight ? 'Switch to normal light' : 'Switch to night light'}
-                                    aria-pressed={isNightLight}
-                                >
-                                    <span className="sr-only">{isNightLight ? 'Night Light is on' : 'Light mode is on'}</span>
-                                    <span
-                                        className={`absolute left-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-black/5 transition-transform duration-300 ease-out ${isNightLight ? 'translate-x-[49px] text-amber-700' : 'translate-x-0 text-[#0064b7]'
+                            <div
+                                className={`relative hidden h-9 items-center rounded-full border p-1 transition-colors duration-200 md:inline-flex ${
+                                    appearanceMode === 'night'
+                                        ? 'border-amber-200 bg-amber-50'
+                                        : appearanceMode === 'dark'
+                                        ? 'border-[#303a47] bg-[#11161d]'
+                                        : 'border-gray-200 bg-gray-50'
+                                }`}
+                                data-tour="appearance-toggle"
+                                role="radiogroup"
+                                aria-label="Appearance mode"
+                            >
+                                <span
+                                    aria-hidden="true"
+                                    className={`pointer-events-none absolute left-1 top-1 h-7 w-7 rounded-full shadow-sm transition-transform duration-200 ease-out ${
+                                        appearanceMode === 'dark'
+                                            ? 'translate-x-[56px] bg-[#262e3a] ring-1 ring-white/10'
+                                            : appearanceMode === 'night'
+                                            ? 'translate-x-[28px] bg-white ring-1 ring-amber-200'
+                                            : 'translate-x-0 bg-white ring-1 ring-black/5'
+                                    }`}
+                                />
+                                {[
+                                    { id: 'light', label: 'Light mode', Icon: SunMedium, activeClass: 'text-[#0064b7]' },
+                                    { id: 'night', label: 'Eye comfort mode', Icon: Eye, activeClass: 'text-amber-700' },
+                                    { id: 'dark', label: 'Dark mode', Icon: Moon, activeClass: 'text-sky-300' },
+                                ].map(({ id, label, Icon, activeClass }) => {
+                                    const active = appearanceMode === id
+                                    return (
+                                        <button
+                                            key={id}
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={active}
+                                            aria-label={label}
+                                            title={label}
+                                            onClick={() => setAppearanceMode(id)}
+                                            className={`relative z-10 flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200 ${
+                                                active
+                                                    ? activeClass
+                                                    : appearanceMode === 'dark'
+                                                    ? 'text-slate-500 hover:text-slate-300'
+                                                    : 'text-gray-400 hover:text-gray-600'
                                             }`}
-                                    >
-                                        {isNightLight ? <Moon className="h-4 w-4" /> : <SunMedium className="h-4 w-4" />}
-                                    </span>
-                                    <span className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200 ${isNightLight ? 'text-amber-700/40' : 'text-transparent'}`}>
-                                        <SunMedium className="h-3.5 w-3.5" />
-                                    </span>
-                                    <span className={`ml-auto flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200 ${isNightLight ? 'text-transparent' : 'text-gray-400'}`}>
-                                        <Moon className="h-3.5 w-3.5" />
-                                    </span>
-                                </button>
+                                        >
+                                            <Icon className="h-3.5 w-3.5" />
+                                        </button>
+                                    )
+                                })}
                             </div>
-                            <div className="relative gap-bell-dropdown-container">
+                            <div data-tour="notifications-tray" className="relative gap-bell-dropdown-container">
                                 <button
                                     type="button"
                                     onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
@@ -910,18 +955,21 @@ export default function Layout() {
 
                                 {/* Dropdown panel */}
                                 <div
-                                    style={{ borderRadius: '14px' }}
-                                    className={`absolute right-0 mt-3.5 w-80 sm:w-96 origin-top-right border border-neutral-200/80 bg-white/95 backdrop-blur-xl shadow-[0_24px_50px_rgba(0,0,0,0.12)] transition-all duration-200 ease-out transform z-50 overflow-hidden ${isNotificationsOpen
+                                    style={{
+                                        borderRadius: '12px',
+                                        boxShadow: '0 20px 50px -12px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(148, 163, 184, 0.08)',
+                                    }}
+                                    className={`absolute right-0 mt-2.5 w-80 sm:w-[390px] origin-top-right border border-gray-200 bg-white transition-all duration-150 ease-out transform z-50 overflow-hidden ${isNotificationsOpen
                                         ? 'opacity-100 scale-100 translate-y-0'
-                                        : 'opacity-0 scale-95 -translate-y-2 pointer-events-none'
+                                        : 'opacity-0 scale-95 -translate-y-1.5 pointer-events-none'
                                         }`}
                                 >
                                     {/* Header */}
-                                    <div className="flex items-center justify-between border-b border-neutral-100/90 px-4 py-3 bg-[#fafafa]/80">
+                                    <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3 bg-white">
                                         <div className="flex items-center gap-2">
-                                            <span className="text-xs font-bold text-neutral-900 tracking-wider uppercase font-mono">Alert Inbox</span>
+                                            <span className="text-sm font-semibold text-gray-900">Notifications</span>
                                             {unreadCount > 0 && (
-                                                <span className="rounded-full bg-neutral-900 px-1.5 py-0.5 text-[9px] font-bold text-white font-mono leading-none">
+                                                <span className="rounded-full bg-[#eef7ff] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#0064b7]">
                                                     {unreadCount}
                                                 </span>
                                             )}
@@ -930,37 +978,37 @@ export default function Layout() {
                                             <button
                                                 type="button"
                                                 onClick={handleMarkAllAsRead}
-                                                className="text-[10px] font-bold text-neutral-500 hover:text-neutral-900 transition-colors uppercase tracking-wider font-mono"
+                                                className="text-xs font-medium text-[#0070d1] hover:text-[#0064b7] transition-colors"
                                             >
-                                                Mark all as read
+                                                Mark all read
                                             </button>
                                         )}
                                     </div>
 
                                     {/* Body */}
                                     <div
-                                        className="max-h-[360px] overflow-y-auto py-1.5 scrollbar-thin scrollbar-thumb-neutral-200 scrollbar-track-transparent"
+                                        className="max-h-[400px] overflow-y-auto divide-y divide-gray-100 custom-scrollbar"
                                         style={{ scrollbarWidth: 'thin' }}
                                     >
                                         {isLoadingNotifications ? (
-                                            <div className="p-3 space-y-2.5">
+                                            <div className="divide-y divide-gray-100">
                                                 {[1, 2, 3].map(i => (
-                                                    <div key={i} className="flex gap-3 items-start p-2.5 rounded-xl border border-neutral-100/50 bg-neutral-50/20 animate-pulse animate-duration-1000">
-                                                        <div className="h-7 w-7 rounded-lg bg-neutral-200 shrink-0" />
+                                                    <div key={i} className="flex gap-3 items-start px-4 py-3.5 animate-pulse">
+                                                        <div className="h-8 w-8 rounded-lg bg-gray-200 shrink-0" />
                                                         <div className="flex-1 space-y-2 py-0.5">
-                                                            <div className="h-3 bg-neutral-200 rounded w-1/3" />
-                                                            <div className="h-2.5 bg-neutral-200 rounded w-5/6" />
+                                                            <div className="h-3 bg-gray-200 rounded w-1/3" />
+                                                            <div className="h-2.5 bg-gray-100 rounded w-5/6" />
                                                         </div>
                                                     </div>
                                                 ))}
                                             </div>
                                         ) : visibleNotifications.length === 0 ? (
-                                            <div className="flex flex-col items-center justify-center py-10 px-4 text-center">
-                                                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-neutral-50 border border-neutral-100 text-neutral-400">
+                                            <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
+                                                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gray-50 border border-gray-200 text-gray-400">
                                                     <Check className="h-4 w-4" />
                                                 </div>
-                                                <p className="mt-3 text-xs font-bold text-neutral-900 uppercase tracking-wider font-mono">All Caught Up</p>
-                                                <p className="mt-1 text-[11px] text-neutral-500">No new wallet or system alerts at this moment.</p>
+                                                <p className="mt-3 text-sm font-semibold text-gray-900">All caught up</p>
+                                                <p className="mt-1 text-xs text-gray-500">No new wallet or system alerts right now.</p>
                                             </div>
                                         ) : (
                                             visibleNotifications.map(item => {
@@ -977,16 +1025,8 @@ export default function Layout() {
                                                             setIsNotificationsOpen(false);
                                                             if (item.link) navigate(item.link);
                                                         }}
-                                                        className={`group relative flex items-start gap-3 px-3 py-2.5 mx-2 my-1 rounded-xl border transition-all duration-155 cursor-pointer hover:bg-neutral-50/50 active:scale-[0.99] ${!item.read
-                                                            ? 'bg-[#0070d1]/[0.02] border-neutral-150'
-                                                            : 'bg-transparent border-transparent'
-                                                            }`}
-                                                        style={{ borderRadius: '10px' }}
+                                                        className="group relative flex items-start gap-3 px-4 py-3.5 bg-white transition-colors duration-150 cursor-pointer hover:bg-gray-50"
                                                     >
-                                                        {/* Pulsing blue unread dot indicator */}
-                                                        {!item.read && (
-                                                            <span className="absolute left-1.5 top-4.5 h-1.5 w-1.5 rounded-full bg-[#0070d1] animate-pulse" />
-                                                        )}
                                                         {/* Status Icon Indicator */}
                                                         <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-xs shadow-[0_1px_2px_rgba(0,0,0,0.01)] ${item.type === 'campaign'
                                                                 ? item.metadata?.status === 'completed'
@@ -1058,15 +1098,22 @@ export default function Layout() {
                                                                 </div>
                                                             ) : (
                                                                 <div>
-                                                                    <p className={`text-xs font-semibold tracking-tight leading-tight ${!item.read ? 'text-neutral-900' : 'text-neutral-600'}`}>
-                                                                        {item.title}
-                                                                    </p>
-                                                                    <p className="mt-0.5 text-[11px] leading-normal text-neutral-500 font-medium">
+                                                                    <div className="flex items-center justify-between gap-2">
+                                                                        <div className="flex min-w-0 items-center gap-1.5">
+                                                                            {!item.read && (
+                                                                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#0070d1]" />
+                                                                            )}
+                                                                            <p className={`truncate text-[13px] font-semibold leading-tight ${!item.read ? 'text-gray-900' : 'text-gray-600'}`}>
+                                                                                {item.title}
+                                                                            </p>
+                                                                        </div>
+                                                                        <span className="shrink-0 text-[11px] tabular-nums text-gray-400 group-hover:opacity-0 transition-opacity">
+                                                                            {formatRelativeTime(item.time)}
+                                                                        </span>
+                                                                    </div>
+                                                                    <p className="mt-1 text-xs leading-relaxed text-gray-500">
                                                                         {item.message}
                                                                     </p>
-                                                                    <span className="mt-1 block text-[8px] font-bold text-neutral-400 uppercase tracking-wider font-mono">
-                                                                        {formatRelativeTime(item.time)}
-                                                                    </span>
                                                                 </div>
                                                             )}
                                                         </div>

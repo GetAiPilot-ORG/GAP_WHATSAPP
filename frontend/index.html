@@ -9,6 +9,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>GAP WhatsApp Pilot</title>
     <meta name="theme-color" content="#ffffff" />
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('gap_appearance_mode');
+          if (!mode) {
+            mode = localStorage.getItem('gap_night_light_enabled') === 'true' ? 'night' : 'light';
+          }
+          var root = document.documentElement;
+          root.classList.toggle('fp-night-light', mode === 'night');
+          root.classList.toggle('dark', mode === 'dark');
+          root.dataset.theme = mode;
+        } catch (e) {}
+      })();
+    </script>
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
     <!-- Open Graph / Meta App Review Metatags -->
     <meta property="og:title" content="GetAiPilot Privacy Policy" />

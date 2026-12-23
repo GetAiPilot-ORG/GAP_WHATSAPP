@@ -626,7 +626,7 @@ function MetricCard({ icon, label, value, detail, warning, accentColor, loading,
     return (
         <div className="dash-kpi-card group relative rounded-lg border border-gray-200 bg-white p-4 shadow-2xs hover:border-gray-300 hover:shadow-xs transition-all duration-200 ease-out flex flex-col justify-between h-full min-h-[110px] antialiased">
             <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0"><span className="text-xs font-extrabold tracking-wider truncate" style={{ color: '#1e293b' }}>{label}</span>{info && <InfoHelp text={info} />}</div>
+                <div className="flex items-center gap-1.5 min-w-0"><span className="text-xs font-extrabold tracking-wider truncate text-gray-800">{label}</span>{info && <InfoHelp text={info} />}</div>
                 <div
                     className={`h-7 w-7 rounded-md flex items-center justify-center shrink-0 ${warning ? 'bg-red-50 text-red-500 border border-red-100' : 'bg-gray-50 text-gray-600 border border-gray-100'}`}
                     style={!warning && accentColor ? { backgroundColor: `${accentColor}12`, color: accentColor } : {}}
@@ -639,17 +639,11 @@ function MetricCard({ icon, label, value, detail, warning, accentColor, loading,
                 {loading ? (
                     <div className="h-7 w-20 bg-gray-100 rounded animate-pulse" />
                 ) : (
-                    <p
-                        className="text-3xl sm:text-2xl lg:text-[22px] font-bold tracking-tight tabular-nums"
-                        style={{ color: '#0f172a' }}
-                    >
+                    <p className="text-3xl sm:text-2xl lg:text-[22px] font-bold tracking-tight tabular-nums text-gray-900">
                         {value}
                     </p>
                 )}
-                <p
-                    className="mt-0.5 text-xs font-semibold"
-                    style={{ color: '#64748b' }}
-                >
+                <p className="mt-0.5 text-xs font-semibold text-gray-500">
                     {detail}
                 </p>
             </div>
@@ -1069,10 +1063,10 @@ function UsageCapabilityCard({ title, value, detail, description, series, color,
         return (
             <div ref={cardRef} className="rounded-lg border border-gray-200 bg-white shadow-2xs hover:border-gray-300 hover:shadow-xs transition-all flex flex-col h-full overflow-hidden">
                 {/* Top: icon + title row */}
-                <div className="px-3 pt-2.5 flex items-center justify-between gap-1.5"><div className="flex items-center gap-1.5 min-w-0">{icon ? createElement(icon, { className: 'h-3 w-3 shrink-0', style: { color } }) : null}<h3 className="text-[10px] font-extrabold tracking-wider truncate" style={{ color: '#94a3b8' }}>{title}</h3></div>{info && <InfoHelp text={info} />}</div>
+                <div className="px-3 pt-2.5 flex items-center justify-between gap-1.5"><div className="flex items-center gap-1.5 min-w-0">{icon ? createElement(icon, { className: 'h-3 w-3 shrink-0', style: { color } }) : null}<h3 className="text-[10px] font-extrabold tracking-wider truncate text-gray-400">{title}</h3></div>{info && <InfoHelp text={info} />}</div>
                 {/* Middle: value + description and detail */}
                 <div className="px-3 pt-1 pb-0">
-                    <p className="text-[28px] font-black tracking-tight tabular-nums leading-none" style={{ color: '#0f172a' }}>{value}</p>
+                    <p className="text-[28px] font-black tracking-tight tabular-nums leading-none text-gray-900">{value}</p>
                     <div className="card-desc flex flex-wrap items-center gap-1 text-[10px] font-medium leading-tight mt-1 text-gray-500">
                         <span>{description}</span>
                         {detail && (

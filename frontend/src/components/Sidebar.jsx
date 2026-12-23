@@ -1,4 +1,4 @@
-import { createElement, useMemo, useState } from 'react'
+import { createElement, useEffect, useMemo, useState } from 'react'
 import {
     Blocks,
     Calendar,
@@ -31,6 +31,10 @@ import { useAuth } from '../context/AuthContext'
 import { useWhatsAppAccounts } from '../context/WhatsAppAccountContext'
 import { usePwaInstall } from '../context/PwaInstallContext'
 import { usePush } from '../context/PushContext'
+import {
+    isDeveloperApiSidebarEnabled,
+    subscribeDeveloperApiSidebarChange,
+} from '../utils/developerSidebarPreference'
 import { API_BASE } from '../config/api'
 
 const navigation = [
@@ -79,6 +83,13 @@ export default function Sidebar({ onRequestLogout, isMobileOpen = false, onMobil
     const { accounts: waAccounts, numberCapacity, selectedAccountId, selectedAccount, setSelectedAccount } = useWhatsAppAccounts()
     const { isInstallable, promptInstall } = usePwaInstall()
     const { permissionStatus, subscribeToPush } = usePush()
+    const [showDeveloperApiInSidebar, setShowDeveloperApiInSidebar] = useState(() => isDeveloperApiSidebarEnabled())
+
+    useEffect(() => {
+        return subscribeDeveloperApiSidebarChange((enabled) => {
+            setShowDeveloperApiInSidebar(enabled)
+        })
+    }, [])
 
     const isOwner = userRole === 'owner'
     const usesCompactSidebar = location.pathname.startsWith('/live-chat')
@@ -96,6 +107,7 @@ export default function Sidebar({ onRequestLogout, isMobileOpen = false, onMobil
 
     const filteredNavigation = navigation.filter(item => {
         if (!isOwner) return item.name === 'Chats'
+        if (item.href === '/developer-api' && !showDeveloperApiInSidebar) return false
         return true
     })
 
