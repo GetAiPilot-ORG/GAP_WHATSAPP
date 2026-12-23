@@ -1,0 +1,19 @@
+# Prevent Apache mod_dir from issuing 301 trailing-slash redirects on public routes
+DirectorySlash Off
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+
+  # Let existing static files and assets pass through untouched
+  RewriteCond %{REQUEST_FILENAME} -f
+  RewriteRule ^ - [L]
+
+  # Serve pre-rendered per-route static HTML (200 OK, no trailing-slash 301 redirect)
+  RewriteCond %{DOCUMENT_ROOT}/$1/index.html -f
+  RewriteRule ^(.+?)/?$ $1/index.html [L]
+
+  # SPA fallback for app/authenticated/dynamic routes (/dashboard/*, /book/*, etc.)
+  RewriteRule ^ index.html [L]
+</IfModule>

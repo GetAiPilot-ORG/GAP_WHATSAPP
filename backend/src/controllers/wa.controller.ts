@@ -12,6 +12,7 @@ import path from 'path';
 const GRAPH_API_VERSION = process.env.META_GRAPH_VERSION || 'v21.0';
 const META_EMBEDDED_SIGNUP_VERSION = process.env.META_EMBEDDED_SIGNUP_VERSION || 'v4';
 const META_EMBEDDED_SESSION_INFO_VERSION = process.env.META_EMBEDDED_SESSION_INFO_VERSION || '3';
+const META_REGISTER_TIMEOUT_MS = Math.max(10000, Number(process.env.META_REGISTER_TIMEOUT_MS || 30000));
 
 function buildMetaEmbeddedSignupUrl() {
     if (process.env.META_EMBEDDED_SIGNUP_URL) return process.env.META_EMBEDDED_SIGNUP_URL;
@@ -144,7 +145,7 @@ export async function connectCallback(req: any, res: Response) {
             const numberPath = requestedPhoneNumberId
                 ? encodeURIComponent(String(requestedPhoneNumberId).trim())
                 : `${currentWabaId}/phone_numbers`;
-            const numbersUrl = `https://graph.facebook.com/${GRAPH_API_VERSION}/${numberPath}?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status&access_token=${encodeURIComponent(finalToken)}`;
+            const numbersUrl = `https://graph.facebook.com/${GRAPH_API_VERSION}/${numberPath}?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status,status&access_token=${encodeURIComponent(finalToken)}`;
             // Both operations depend only on the exchanged token, not each other.
             // allSettled observes both failures, even if one request fails first.
             const [subscription, numbers] = await Promise.allSettled([
@@ -163,7 +164,6 @@ export async function connectCallback(req: any, res: Response) {
                 discoveryErrors.push(getMetaErrorMessage(numData, `Could not fetch phone numbers for WABA ${currentWabaId}`));
                 continue;
             }
-
             let candidateNumbers = requestedPhoneNumberId && numData.id ? [numData] : (Array.isArray(numData.data) ? numData.data : []);
 
             // If a specific phone_number_id was selected during embedded signup, only connect that single number
@@ -173,7 +173,7 @@ export async function connectCallback(req: any, res: Response) {
                 // Fallback: If not found in WABA list, fetch the specific phone number directly
                 if (candidateNumbers.length === 0) {
                     try {
-                        const directNumUrl = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(String(requestedPhoneNumberId).trim())}?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status&access_token=${encodeURIComponent(finalToken)}`;
+                        const directNumUrl = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(String(requestedPhoneNumberId).trim())}?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status,status&access_token=${encodeURIComponent(finalToken)}`;
                         const directRes = await fetchSignupMeta(directNumUrl);
                         const directData: any = await directRes.json();
                         if (directRes.ok && directData?.id) {
@@ -197,21 +197,49 @@ export async function connectCallback(req: any, res: Response) {
                     await enforceWhatsAppCloudNumberLimit(targetOrgId, phone_number_id);
                     console.info(`[ConnectCallback] Number limit check: ${Date.now() - limitCheckStarted}ms`);
 
-                    // Registration is required before reporting a connected account.
-                    const registerUrl = `https://graph.facebook.com/${GRAPH_API_VERSION}/${phone_number_id}/register`;
-                    const registerRes = await fetchSignupMeta(registerUrl, {
-                        method: 'POST',
-                        headers: {
-                            'Authorization': `Bearer ${finalToken}`,
-                            'Content-Type': 'application/json'
-                        },
-                        body: JSON.stringify({ messaging_product: 'whatsapp', pin: '123456' })
-                    });
-                    const registerData: any = await registerRes.json();
-                    if (!registerRes.ok || registerData.error || registerData.success !== true) {
-                        const registrationError: any = new Error(getMetaErrorMessage(registerData, 'Meta could not register this phone number. Please retry Connect with Meta.'));
-                        registrationError.statusCode = 400;
-                        throw registrationError;
+                    // Registration is required before reporting a connected account,
+                    // unless Meta already reports the number as CONNECTED (e.g. Coexistence or retry after slow /register).
+                    const alreadyConnectedOnMeta = String(item.status || '').toUpperCase() === 'CONNECTED';
+                    if (alreadyConnectedOnMeta) {
+                        console.info(`[ConnectCallback] Phone ${phone_number_id} is already CONNECTED on Meta; skipping /register.`);
+                    } else {
+                        const registerUrl = `https://graph.facebook.com/${GRAPH_API_VERSION}/${phone_number_id}/register`;
+                        let registerCompleted = false;
+                        try {
+                            const registerRes = await fetchSignupMeta(registerUrl, {
+                                method: 'POST',
+                                headers: {
+                                    'Authorization': `Bearer ${finalToken}`,
+                                    'Content-Type': 'application/json'
+                                },
+                                body: JSON.stringify({ messaging_product: 'whatsapp', pin: '123456' }),
+                                signal: AbortSignal.timeout(META_REGISTER_TIMEOUT_MS),
+                            });
+                            const registerData: any = await registerRes.json();
+                            if (!registerRes.ok || registerData.error || registerData.success !== true) {
+                                const registrationError: any = new Error(getMetaErrorMessage(registerData, 'Meta could not register this phone number. Please retry Connect with Meta.'));
+                                registrationError.statusCode = 400;
+                                throw registrationError;
+                            }
+                            registerCompleted = true;
+                        } catch (regErr: any) {
+                            const isTimeout = regErr?.name === 'TimeoutError' || regErr?.name === 'AbortError';
+                            if (isTimeout) {
+                                // Meta sometimes completes /register right around the timeout boundary; verify live status once before failing.
+                                try {
+                                    const statusCheckUrl = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(String(phone_number_id))}?fields=status&access_token=${encodeURIComponent(finalToken)}`;
+                                    const statusRes = await fetchSignupMeta(statusCheckUrl, { signal: AbortSignal.timeout(5000) });
+                                    const statusData: any = await statusRes.json();
+                                    if (statusRes.ok && String(statusData?.status || '').toUpperCase() === 'CONNECTED') {
+                                        console.info(`[ConnectCallback] Phone ${phone_number_id} verified CONNECTED after /register timeout.`);
+                                        registerCompleted = true;
+                                    }
+                                } catch {
+                                    // Fall through and throw original timeout error.
+                                }
+                            }
+                            if (!registerCompleted) throw regErr;
+                        }
                     }
 
                     finalToken = await extendedToken;
