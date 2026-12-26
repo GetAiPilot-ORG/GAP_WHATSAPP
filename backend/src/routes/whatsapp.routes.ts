@@ -14,6 +14,11 @@ import {
   getBusinessProfile,
   updateBusinessProfile,
   getTemplates,
+  getTemplateCategories,
+  createTemplateCategory,
+  updateTemplateCategory,
+  deleteTemplateCategory,
+  assignTemplateCategory,
   getTemplateContext,
   validateTemplate,
   createTemplate,
@@ -63,6 +68,11 @@ router.patch(
 );
 
 router.get("/templates", authMiddleware, getTemplates);
+router.get("/template-categories", authMiddleware, getTemplateCategories);
+router.post("/template-categories", authMiddleware, createTemplateCategory);
+router.patch("/template-categories/:id", authMiddleware, updateTemplateCategory);
+router.delete("/template-categories/:id", authMiddleware, deleteTemplateCategory);
+router.patch("/templates/category", authMiddleware, assignTemplateCategory);
 router.get("/template-context", authMiddleware, getTemplateContext);
 router.get("/templates/library", authMiddleware, getTemplateLibrary);
 router.post("/templates/validate", authMiddleware, validateTemplate);

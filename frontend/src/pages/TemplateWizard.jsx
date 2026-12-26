@@ -9,10 +9,11 @@ import { useWhatsAppAccounts } from '../context/WhatsAppAccountContext';
 import { useDialog } from '../context/DialogContext';
 import { META_LANGUAGES, getMetaLanguage } from '../data/metaLanguages';
 import { formatMetaAccountLabel, resolveTemplateAccount } from '../utils/metaAccount';
+import TemplateCategorySelector from '../components/TemplateCategorySelector';
 import { BACKEND_URL as API_URL } from '../config/api';
 const fieldClass = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 disabled:bg-slate-100 disabled:text-slate-500';
 const initialForm = {
-  category: 'MARKETING', templateType: 'DEFAULT', language: 'en_US', name: '',
+  category: 'MARKETING', customCategoryId: '', templateType: 'DEFAULT', language: 'en_US', name: '',
   headerType: 'NONE', headerText: '', headerSample: '', bodyText: '', footerText: '', bodySamples: {},
   buttons: [], catalogId: '', flowId: '', flowScreen: '', flowButtonText: 'Open form',
   otpType: 'COPY_CODE', securityRecommendation: true, expiryMinutes: 10,
@@ -184,6 +185,22 @@ export default function TemplateWizard() {
     },
     enabled: Boolean(templateAccountId),
   });
+  const { data: templateCategoriesData, isSuccess: categoriesLoaded } = useQuery({
+    queryKey: ['whatsapp-template-categories'],
+    queryFn: async () => {
+      const response = await apiCall(`${API_URL}/api/whatsapp/template-categories`);
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok) return { categories: [], migration_pending: false };
+      return {
+        categories: Array.isArray(json.categories) ? json.categories : [],
+        migration_pending: Boolean(json.migration_pending),
+      };
+    },
+    enabled: Boolean(templateAccountId),
+  });
+  const templateCategories = Array.isArray(templateCategoriesData)
+    ? templateCategoriesData
+    : (Array.isArray(templateCategoriesData?.categories) ? templateCategoriesData.categories : []);
   const draftKey = context?.account?.waba_id ? `wa-template-draft:${memberProfile?.organization_id || 'org'}:${context.account.waba_id}` : '';
   const variables = useMemo(() => getVariables(form.bodyText), [form.bodyText]);
   const mediaUrl = useMemo(() => file ? URL.createObjectURL(file) : '', [file]);
@@ -202,6 +219,12 @@ export default function TemplateWizard() {
     const timer = setTimeout(() => localStorage.setItem(draftKey, JSON.stringify(form)), 400);
     return () => clearTimeout(timer);
   }, [draftKey, form]);
+  useEffect(() => {
+    if (!categoriesLoaded || !form.customCategoryId) return;
+    if (!templateCategories.some(cat => String(cat.id) === String(form.customCategoryId))) {
+      setForm(current => ({ ...current, customCategoryId: '' }));
+    }
+  }, [categoriesLoaded, templateCategories, form.customCategoryId]);
   useEffect(() => () => { if (mediaUrl) URL.revokeObjectURL(mediaUrl); }, [mediaUrl]);
   useEffect(() => {
     document.querySelector('[data-tour="page-content"]')?.scrollTo({ top: 0, behavior: 'auto' });
@@ -272,6 +295,7 @@ export default function TemplateWizard() {
     try {
       const payload = new FormData();
       payload.append('name', form.name); payload.append('category', form.category); payload.append('language', form.language);
+      if (form.customCategoryId) payload.append('custom_category_id', form.customCategoryId);
       payload.append('wa_account_id', templateAccountId);
       payload.append('template_type', form.templateType); payload.append('components', JSON.stringify(buildComponents()));
       payload.append('type_config', JSON.stringify(typeConfig));
@@ -345,6 +369,15 @@ export default function TemplateWizard() {
                 <label className="mb-2 block text-sm font-semibold text-slate-800">Template language</label>
                 <LanguageCombobox value={form.language} onChange={language => update({ language })} dropUp />
                 <p className="mt-2 text-xs text-slate-500">One language is submitted for review at a time. Meta does not translate your message automatically.</p>
+                <div className="mt-5 border-t border-slate-100 pt-4">
+                  <TemplateCategorySelector
+                    categories={templateCategories}
+                    value={form.customCategoryId}
+                    onChange={customCategoryId => update({ customCategoryId })}
+                    apiCall={apiCall}
+                    onCategoryCreated={() => queryClient.invalidateQueries({ queryKey: ['whatsapp-template-categories'] })}
+                  />
+                </div>
               </section>
               <button onClick={() => navigate('/templates/industries')} className="w-full rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-left"><span className="font-semibold text-emerald-900">Start with Meta’s template library</span><span className="mt-1 block text-sm text-emerald-700">Use pre-approved content instead of starting from scratch.</span></button>
             </div>

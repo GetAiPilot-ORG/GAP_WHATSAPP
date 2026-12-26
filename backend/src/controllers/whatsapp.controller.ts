@@ -5,7 +5,7 @@ import { supabase } from "../config/supabase.js";
 import { io } from "../socket.js";
 import { encryptToken, decryptToken } from "../utils/crypto.js";
 import { AccountHealthService, recordNumberQuality } from "../services/accountHealth.service.js";
-import { cleanText, cleanNullableText, isValidEmail } from "../utils/format.js";
+import { cleanText, cleanNullableText, isValidEmail, isUuid } from "../utils/format.js";
 import {
   enrichTemplateExamplesWithRealisticSamples,
   validateWhatsappTemplatePayload,
@@ -752,16 +752,82 @@ export function normalizeMetaTemplateStatus(status: any) {
   return value;
 }
 
-function mergeTemplateRows(metaRows: any[], localRows: any[]) {
+export function normalizeTemplateCategoryName(raw: unknown): string | null {
+  const collapsed = String(raw ?? "")
+    .trim()
+    .replace(/\s+/g, " ");
+  if (!collapsed || collapsed.length > 40) return null;
+  return collapsed;
+}
+
+function isMissingTemplateCategorySchemaError(err: any): boolean {
+  const code = String(err?.code || "");
+  const msg = String(err?.message || "");
+  return (
+    code === "PGRST205" ||
+    code === "42P01" ||
+    code === "42703" ||
+    msg.includes("w_template_categories") ||
+    msg.includes("custom_category_id")
+  );
+}
+
+async function resolveOrgTemplateCategory(orgId: string, rawCategoryId: unknown) {
+  const cleanId = String(rawCategoryId ?? "").trim();
+  if (!cleanId) return null;
+  if (!isUuid(cleanId)) {
+    const err: any = new Error("Invalid template category ID.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const { data, error } = await supabase
+    .from("w_template_categories")
+    .select("id, name")
+    .eq("organization_id", orgId)
+    .eq("id", cleanId)
+    .maybeSingle();
+
+  if (error) {
+    if (isMissingTemplateCategorySchemaError(error)) {
+      const schemaErr: any = new Error(
+        "Template categories table is not migrated yet. Run the template categories SQL migration in Supabase."
+      );
+      schemaErr.statusCode = 503;
+      throw schemaErr;
+    }
+    throw error;
+  }
+
+  if (!data) {
+    const notFoundErr: any = new Error("Selected template category was not found for this organization.");
+    notFoundErr.statusCode = 400;
+    throw notFoundErr;
+  }
+
+  return data;
+}
+
+export function mergeTemplateRows(
+  metaRows: any[],
+  localRows: any[],
+  categoryNameById: Map<string, string> = new Map(),
+) {
   const byKey = new Map<string, any>();
   for (const row of localRows || []) {
     const key = `${String(row.name || "").toLowerCase()}::${String(row.language || "en_US")}`;
+    const customCategoryId = row.custom_category_id || null;
+    const customCategoryName = customCategoryId
+      ? categoryNameById.get(String(customCategoryId)) || null
+      : null;
     byKey.set(key, {
       id: row.template_id || row.id,
       local_id: row.id,
       name: row.name,
       language: row.language,
       category: row.category,
+      custom_category_id: customCategoryId,
+      custom_category_name: customCategoryName,
       status: normalizeMetaTemplateStatus(row.status),
       quality_score: row.quality_score,
       rejected_reason: row.rejection_reason,
@@ -783,6 +849,8 @@ function mergeTemplateRows(metaRows: any[], localRows: any[]) {
       ...local,
       ...row,
       id: row.id || local.id,
+      custom_category_id: local.custom_category_id || null,
+      custom_category_name: local.custom_category_name || null,
       status: normalizeMetaTemplateStatus(row.status),
       quality_score: row.quality_score || row.quality || local.quality_score,
       rejected_reason:
@@ -829,14 +897,15 @@ export async function upsertLocalTemplateSubmission(params: {
   meta_response?: any;
   submitted_by?: string | null;
   submitted_at?: string | null;
+  custom_category_id?: string | null;
 }) {
   const status = normalizeMetaTemplateStatus(params.status);
   const now = new Date().toISOString();
 
-  // Fetch existing submission if it exists, to preserve timestamps
+  // Fetch existing submission if it exists, to preserve timestamps & custom category
   const { data: existing } = await supabase
     .from("w_template_submissions")
-    .select("status, submitted_at, approved_at, rejected_at")
+    .select("status, submitted_at, approved_at, rejected_at, custom_category_id")
     .eq("organization_id", params.organization_id)
     .eq("name", params.name)
     .eq("language", params.language || "en_US")
@@ -880,6 +949,11 @@ export async function upsertLocalTemplateSubmission(params: {
     rejected_at,
     last_synced_at: now,
     updated_at: now,
+    ...(params.custom_category_id !== undefined
+      ? { custom_category_id: params.custom_category_id }
+      : existing?.custom_category_id !== undefined
+        ? { custom_category_id: existing.custom_category_id }
+        : {}),
   };
 
   const { error } = await supabase
@@ -1017,14 +1091,28 @@ export async function getTemplates(req: any, res: Response) {
     const activeMetaTemplates = metaTemplates.filter((t: any) => !isTemplateRecentlyDeleted(orgId, t.name));
     await bulkUpsertLocalTemplateSubmissions(orgId, account.id, waba_id, activeMetaTemplates);
 
-    const { data: localRows, error: localErr } = await supabase
-      .from('w_template_submissions')
-      .select('*')
-      .eq('organization_id', orgId)
-      .eq('wa_account_id', account.id);
+    const [{ data: localRows, error: localErr }, { data: categoryRows, error: catErr }] = await Promise.all([
+      supabase
+        .from('w_template_submissions')
+        .select('*')
+        .eq('organization_id', orgId)
+        .eq('wa_account_id', account.id),
+      supabase
+        .from('w_template_categories')
+        .select('id, name')
+        .eq('organization_id', orgId),
+    ]);
     if (localErr) console.warn('[Templates] Local cache read failed:', localErr.message);
+    if (catErr && !isMissingTemplateCategorySchemaError(catErr)) {
+      console.warn('[Templates] Category read failed:', catErr.message);
+    }
 
-    res.json(mergeTemplateRows(activeMetaTemplates, localRows || []));
+    const categoryNameById = new Map<string, string>();
+    for (const cat of categoryRows || []) {
+      categoryNameById.set(String(cat.id), String(cat.name));
+    }
+
+    res.json(mergeTemplateRows(activeMetaTemplates, localRows || [], categoryNameById));
   } catch (err: any) {
     console.error('Error fetching templates:', err);
     res.status(err.statusCode || 500).json({ error: err.message });
@@ -1131,6 +1219,7 @@ export async function createTemplate(req: any, res: Response) {
     if (!orgId) throw new Error("No organization found");
 
     const { account, token, waba_id } = await resolveTemplateMetaAccount(orgId, req.body.wa_account_id);
+    const selectedCustomCategory = await resolveOrgTemplateCategory(orgId, req.body.custom_category_id);
 
     const cleanName = String(name || '').trim().toLowerCase();
     const cleanLang = String(language || 'en_US').trim();
@@ -1442,6 +1531,7 @@ export async function createTemplate(req: any, res: Response) {
         risk_score: validation.riskScore,
         meta_response: json,
         submitted_by: req.user?.id || null,
+        ...(selectedCustomCategory ? { custom_category_id: selectedCustomCategory.id } : {}),
       });
       return res.status(response.status === 401 ? 400 : response.status).json({
         error: clientError,
@@ -1471,8 +1561,13 @@ export async function createTemplate(req: any, res: Response) {
       meta_response: json,
       submitted_by: req.user?.id || null,
       submitted_at: new Date().toISOString(),
+      ...(selectedCustomCategory ? { custom_category_id: selectedCustomCategory.id } : {}),
     });
-    res.json({ success: true, data: json });
+    res.json({
+      success: true,
+      data: json,
+      custom_category: selectedCustomCategory || null,
+    });
   } catch (err: any) {
     console.error('Create Template Error:', err);
     res.status(err.statusCode || 500).json({ error: err.message });
@@ -1714,5 +1809,229 @@ export async function recordOnboardingEvent(req: any, res: any) {
     return res.status(200).json({ success: true, recorded: true });
   } catch {
     return res.status(200).json({ success: true, recorded: false });
+  }
+}
+
+export async function getTemplateCategories(req: any, res: Response) {
+  const orgId = req.organization_id;
+  try {
+    if (!orgId) return res.status(400).json({ error: "No organization found" });
+    const { data, error } = await supabase
+      .from("w_template_categories")
+      .select("id, name, created_at, updated_at")
+      .eq("organization_id", orgId)
+      .order("name", { ascending: true });
+
+    if (error) {
+      if (isMissingTemplateCategorySchemaError(error)) {
+        return res.json({ categories: [], migration_pending: true });
+      }
+      throw error;
+    }
+    return res.json({ categories: data || [] });
+  } catch (err: any) {
+    console.error("[Templates] Failed to list categories:", err);
+    return res.status(err.statusCode || 500).json({ error: err.message || "Failed to load template categories" });
+  }
+}
+
+export async function createTemplateCategory(req: any, res: Response) {
+  const orgId = req.organization_id;
+  try {
+    if (!orgId) return res.status(400).json({ error: "No organization found" });
+    const name = normalizeTemplateCategoryName(req.body?.name);
+    if (!name) {
+      return res.status(400).json({ error: "Category name must be between 1 and 40 characters." });
+    }
+
+    const { data: existing, error: existingErr } = await supabase
+      .from("w_template_categories")
+      .select("id, name")
+      .eq("organization_id", orgId)
+      .ilike("name", name)
+      .limit(1)
+      .maybeSingle();
+
+    if (existingErr) {
+      if (isMissingTemplateCategorySchemaError(existingErr)) {
+        return res.status(503).json({
+          error: "Template categories table is not migrated yet. Run the template categories SQL migration in Supabase.",
+        });
+      }
+      throw existingErr;
+    }
+    if (existing) {
+      return res.status(409).json({ error: `Category "${existing.name}" already exists.` });
+    }
+
+    const now = new Date().toISOString();
+    const { data, error } = await supabase
+      .from("w_template_categories")
+      .insert({
+        organization_id: orgId,
+        name,
+        created_by: req.user?.id || null,
+        created_at: now,
+        updated_at: now,
+      })
+      .select("id, name, created_at, updated_at")
+      .single();
+
+    if (error) {
+      if (error.code === "23505") {
+        return res.status(409).json({ error: `Category "${name}" already exists.` });
+      }
+      throw error;
+    }
+
+    return res.status(201).json({ category: data });
+  } catch (err: any) {
+    console.error("[Templates] Failed to create category:", err);
+    return res.status(err.statusCode || 500).json({ error: err.message || "Failed to create category" });
+  }
+}
+
+export async function updateTemplateCategory(req: any, res: Response) {
+  const orgId = req.organization_id;
+  const categoryId = String(req.params.id || "").trim();
+  try {
+    if (!orgId) return res.status(400).json({ error: "No organization found" });
+    if (!isUuid(categoryId)) return res.status(400).json({ error: "Invalid category ID." });
+
+    const name = normalizeTemplateCategoryName(req.body?.name);
+    if (!name) {
+      return res.status(400).json({ error: "Category name must be between 1 and 40 characters." });
+    }
+
+    const { data: duplicate } = await supabase
+      .from("w_template_categories")
+      .select("id, name")
+      .eq("organization_id", orgId)
+      .ilike("name", name)
+      .neq("id", categoryId)
+      .limit(1)
+      .maybeSingle();
+
+    if (duplicate) {
+      return res.status(409).json({ error: `Category "${duplicate.name}" already exists.` });
+    }
+
+    const { data, error } = await supabase
+      .from("w_template_categories")
+      .update({ name, updated_at: new Date().toISOString() })
+      .eq("organization_id", orgId)
+      .eq("id", categoryId)
+      .select("id, name, created_at, updated_at")
+      .maybeSingle();
+
+    if (error) {
+      if (isMissingTemplateCategorySchemaError(error)) {
+        return res.status(503).json({
+          error: "Template categories table is not migrated yet. Run the template categories SQL migration in Supabase.",
+        });
+      }
+      if (error.code === "23505") {
+        return res.status(409).json({ error: `Category "${name}" already exists.` });
+      }
+      throw error;
+    }
+    if (!data) return res.status(404).json({ error: "Category not found." });
+
+    return res.json({ category: data });
+  } catch (err: any) {
+    console.error("[Templates] Failed to update category:", err);
+    return res.status(err.statusCode || 500).json({ error: err.message || "Failed to update category" });
+  }
+}
+
+export async function deleteTemplateCategory(req: any, res: Response) {
+  const orgId = req.organization_id;
+  const categoryId = String(req.params.id || "").trim();
+  try {
+    if (!orgId) return res.status(400).json({ error: "No organization found" });
+    if (!isUuid(categoryId)) return res.status(400).json({ error: "Invalid category ID." });
+
+    const { data, error } = await supabase
+      .from("w_template_categories")
+      .delete()
+      .eq("organization_id", orgId)
+      .eq("id", categoryId)
+      .select("id")
+      .maybeSingle();
+
+    if (error) {
+      if (isMissingTemplateCategorySchemaError(error)) {
+        return res.status(503).json({
+          error: "Template categories table is not migrated yet. Run the template categories SQL migration in Supabase.",
+        });
+      }
+      throw error;
+    }
+    if (!data) return res.status(404).json({ error: "Category not found." });
+
+    return res.json({ success: true });
+  } catch (err: any) {
+    console.error("[Templates] Failed to delete category:", err);
+    return res.status(err.statusCode || 500).json({ error: err.message || "Failed to delete category" });
+  }
+}
+
+export async function assignTemplateCategory(req: any, res: Response) {
+  const orgId = req.organization_id;
+  const rawCategoryId = req.body?.custom_category_id ?? null;
+  const localId = String(req.body?.local_id || "").trim();
+  const templateName = String(req.body?.name || "").trim();
+  const templateLanguage = String(req.body?.language || "en_US").trim();
+  const waAccountId = String(req.body?.wa_account_id || "").trim();
+
+  try {
+    if (!orgId) return res.status(400).json({ error: "No organization found" });
+
+    const resolvedCategory = await resolveOrgTemplateCategory(orgId, rawCategoryId);
+    const nextCategoryId = resolvedCategory ? resolvedCategory.id : null;
+
+    let query = supabase
+      .from("w_template_submissions")
+      .update({
+        custom_category_id: nextCategoryId,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("organization_id", orgId);
+
+    if (localId && isUuid(localId)) {
+      query = query.eq("id", localId);
+    } else if (templateName) {
+      query = query.eq("name", templateName).eq("language", templateLanguage);
+      if (waAccountId && isUuid(waAccountId)) {
+        query = query.eq("wa_account_id", waAccountId);
+      }
+    } else {
+      return res.status(400).json({ error: "Template identifier is required." });
+    }
+
+    const { data, error } = await query
+      .select("id, name, language, custom_category_id")
+      .maybeSingle();
+
+    if (error) {
+      if (isMissingTemplateCategorySchemaError(error)) {
+        return res.status(503).json({
+          error: "Template categories column is not migrated yet. Run the template categories SQL migration in Supabase.",
+        });
+      }
+      throw error;
+    }
+    if (!data) return res.status(404).json({ error: "Template not found for this organization." });
+
+    return res.json({
+      success: true,
+      template: {
+        ...data,
+        custom_category_name: resolvedCategory?.name || null,
+      },
+    });
+  } catch (err: any) {
+    console.error("[Templates] Failed to assign category:", err);
+    return res.status(err.statusCode || 500).json({ error: err.message || "Failed to update template category" });
   }
 }
