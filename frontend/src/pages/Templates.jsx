@@ -14,6 +14,7 @@ import MetaTemplateLibrary from '../components/MetaTemplateLibrary'
 import { getPendingReviewInfo } from '../utils/templateReview'
 import { placeholderCopy, suggestTemplateCategory } from '../utils/templateApproval'
 import { formatMetaAccountLabel, resolveTemplateAccount } from '../utils/metaAccount'
+import { getTemplateCategoryColor } from '../utils/templateCategoryColors'
 import { gsap } from 'gsap'
 import { useGSAP } from '@gsap/react'
 
@@ -890,16 +891,15 @@ export default function Templates({ defaultView = 'MY_TEMPLATES' }) {
                         </button>
                         {templateCategories.map((cat) => {
                             const active = activeCustomCategory === cat.id;
+                            const color = getTemplateCategoryColor(cat.id);
                             return (
                                 <button
                                     key={cat.id}
                                     type="button"
                                     onClick={() => setActiveCustomCategory(cat.id)}
-                                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${active
-                                        ? 'border-[#128C7E] bg-[#E7F8EE] text-[#075E54]'
-                                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                                        }`}
+                                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${active ? color.activePill : color.pill}`}
                                 >
+                                    <span className={`h-1.5 w-1.5 rounded-full ${color.dot}`} />
                                     <span>{cat.name}</span>
                                     <span className="text-[10px] opacity-75">{customCategoryCounts[cat.id] || 0}</span>
                                 </button>
@@ -1072,7 +1072,7 @@ export default function Templates({ defaultView = 'MY_TEMPLATES' }) {
                                                     disabled={assigningTemplateKey === `${template.local_id || template.id || template.name}::${template.language || 'en_US'}`}
                                                     onChange={(e) => handleAssignTemplateCategory(template, e.target.value)}
                                                     className={`max-w-[125px] truncate rounded-full border px-2 py-0.5 text-[10px] font-semibold outline-none transition cursor-pointer ${template.custom_category_id
-                                                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:border-emerald-300'
+                                                        ? getTemplateCategoryColor(template.custom_category_id).badge
                                                         : 'border-slate-200 bg-slate-50 text-slate-500 hover:border-slate-300'
                                                         }`}
                                                 >
