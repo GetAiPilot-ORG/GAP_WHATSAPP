@@ -3,13 +3,15 @@ import { TemplateQuickReplyCoverage } from "../components/flow-builder/QuickRepl
 import InfoHelp from '../components/InfoHelp'
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Send, Users, FileText, Calendar, Check, ArrowRight, LayoutGrid, Loader2, RotateCw, Clock, Trash2, ChevronDown, ChevronUp, Upload, Link as LinkIcon, Info, Wallet, Pause, Play, Phone, MessageSquare, ShieldCheck, Search, X, Megaphone } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { Send, Users, FileText, Calendar, Check, ArrowRight, LayoutGrid, Loader2, RotateCw, Clock, Trash2, ChevronDown, ChevronUp, Upload, Link as LinkIcon, Info, Wallet, Pause, Play, Phone, MessageSquare, ShieldCheck, Search, X, Megaphone, Folder } from 'lucide-react'
 import { format } from 'date-fns'
 import { useAuth } from '../context/AuthContext'
 import { useDialog } from '../context/DialogContext'
 import { useWhatsAppAccounts } from '../context/WhatsAppAccountContext'
 import { formatINRFromPaise } from '../config/whatsappPricing'
 import { getMessagingTierLabel } from '../utils/messagingLimits'
+import { getTemplateCategoryColor } from '../utils/templateCategoryColors'
 import DateTimePicker from '../components/DateTimePicker'
 import Modal from '../components/Modal'
 import { BACKEND_URL as API_URL } from '../config/api'
@@ -502,7 +504,9 @@ export default function Broadcast({ defaultTab = 'new' }) {
     const [popupSearch, setPopupSearch] = useState('')
     const [popupFilter, setPopupFilter] = useState('all') // 'all' | 'sent' | 'unsent'
     const [templateCategoryFilter, setTemplateCategoryFilter] = useState('ALL')
+    const [activeCustomCategory, setActiveCustomCategory] = useState('ALL')
     const [templateSearchQuery, setTemplateSearchQuery] = useState('')
+    const [isTemplatePickerOpen, setIsTemplatePickerOpen] = useState(true)
 
     useEffect(() => {
         setSelectedContactKeys(null);
@@ -581,31 +585,72 @@ export default function Broadcast({ defaultTab = 'new' }) {
         return [...keys].sort((a, b) => a.localeCompare(b));
     }, [contacts, filteredContacts, csvData]);
 
+    const { data: templateCategoriesData = { categories: [], migration_pending: false } } = useQuery({
+        queryKey: ['whatsapp-template-categories'],
+        queryFn: async () => {
+            const res = await apiCall(`${API_URL}/api/whatsapp/template-categories`);
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) return { categories: [], migration_pending: false };
+            return {
+                categories: Array.isArray(json.categories) ? json.categories : [],
+                migration_pending: Boolean(json.migration_pending),
+            };
+        },
+        enabled: Boolean(token),
+    });
+    const templateCategories = Array.isArray(templateCategoriesData)
+        ? templateCategoriesData
+        : (Array.isArray(templateCategoriesData?.categories) ? templateCategoriesData.categories : []);
+
+    const approvedTemplates = useMemo(
+        () => templates.filter(t => t.status === 'APPROVED'),
+        [templates]
+    );
+
+    const customCategoryCounts = useMemo(() => {
+        const counts = { ALL: approvedTemplates.length, UNCATEGORIZED: 0 };
+        approvedTemplates.forEach((t) => {
+            if (!t.custom_category_id) {
+                counts.UNCATEGORIZED += 1;
+            } else {
+                const cid = String(t.custom_category_id);
+                counts[cid] = (counts[cid] || 0) + 1;
+            }
+        });
+        return counts;
+    }, [approvedTemplates]);
+
     const selectedTemplateCategory = selectedTemplate?.category || campaign.variable_mapping?._template_category || 'MARKETING'
 
     const filteredApprovedTemplates = useMemo(() => {
-        return templates.filter(t => {
-            if (t.status !== 'APPROVED') return false;
-            
-            // Category filter
+        return approvedTemplates.filter(t => {
+            // Meta category filter
             if (templateCategoryFilter !== 'ALL') {
                 if (!t.category || t.category.toUpperCase() !== templateCategoryFilter) {
                     return false;
                 }
             }
-            
+
+            // Custom category filter
+            if (activeCustomCategory === 'UNCATEGORIZED') {
+                if (t.custom_category_id) return false;
+            } else if (activeCustomCategory !== 'ALL') {
+                if (String(t.custom_category_id || '') !== activeCustomCategory) return false;
+            }
+
             // Search filter
             if (templateSearchQuery.trim()) {
                 const query = templateSearchQuery.toLowerCase();
                 const bodyText = t.components?.find(c => c.type === 'BODY')?.text || '';
                 const nameMatches = String(t.name || '').toLowerCase().includes(query);
                 const bodyMatches = bodyText.toLowerCase().includes(query);
-                return nameMatches || bodyMatches;
+                const categoryMatches = String(t.custom_category_name || '').toLowerCase().includes(query);
+                return nameMatches || bodyMatches || categoryMatches;
             }
-            
+
             return true;
         });
-    }, [templates, templateCategoryFilter, templateSearchQuery]);
+    }, [approvedTemplates, templateCategoryFilter, activeCustomCategory, templateSearchQuery]);
 
     useEffect(() => {
         if (!token) return;
@@ -2167,127 +2212,258 @@ export default function Broadcast({ defaultTab = 'new' }) {
                                                 )}
                                             </div>
 
-                                            {/* Filters and Search */}
-                                            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                                                <div className="relative flex-1">
-                                                    <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
-                                                    <input
-                                                        type="text"
-                                                        aria-label="Search templates"
-                                                        placeholder="Search templates…"
-                                                        value={templateSearchQuery}
-                                                        onChange={(e) => setTemplateSearchQuery(e.target.value)}
-                                                        className="h-11 w-full rounded-lg bg-slate-100 pl-10 pr-4 text-sm text-slate-900 outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-                                                    />
-                                                </div>
-
-                                                <div role="group" aria-label="Template category" className="grid h-11 w-full shrink-0 grid-cols-3 gap-0.5 rounded-xl bg-slate-100 p-1 sm:w-auto">
-                                                    {[
-                                                        { id: 'ALL', label: 'All' },
-                                                        { id: 'MARKETING', label: 'Marketing' },
-                                                        { id: 'UTILITY', label: 'Utility' }
-                                                    ].map(tab => (
-                                                        <button
-                                                            key={tab.id}
-                                                            type="button"
-                                                            aria-pressed={templateCategoryFilter === tab.id}
-                                                            onClick={() => setTemplateCategoryFilter(tab.id)}
-                                                            className={`rounded-lg px-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 sm:px-3 ${
-                                                                templateCategoryFilter === tab.id
-                                                                    ? 'bg-white font-semibold text-blue-800 shadow-sm'
-                                                                    : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
-                                                            }`}
-                                                        >
-                                                            {tab.label}
-                                                        </button>
-                                                    ))}
-                                                </div>
-                                            </div>
-
-                                            {/* Grid template scroll list */}
-                                            <div>
-                                                {isLoading.templates ? (
-                                                    <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-zinc-900" /></div>
-                                                ) : templates.filter(t => t.status === 'APPROVED').length === 0 ? (
-                                                    <div className="space-y-4 rounded-xl bg-slate-50 p-6 text-center">
-                                                        <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center border border-zinc-150 text-zinc-450 mx-auto shadow-sm">
-                                                            <FileText className="h-4.5 w-4.5" />
+                                            {/* Selected template summary bar (when collapsed) */}
+                                            {selectedTemplate && !isTemplatePickerOpen ? (
+                                                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3">
+                                                    <div className="min-w-0">
+                                                        <div className="flex flex-wrap items-center gap-2">
+                                                            <span className="truncate text-sm font-semibold text-slate-900">{selectedTemplate.name}</span>
+                                                            <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium capitalize text-slate-600 border border-slate-200">
+                                                                {selectedTemplate.category?.toLowerCase() || 'Template'}
+                                                            </span>
+                                                            <span className="text-xs text-slate-500">{selectedTemplate.language}</span>
+                                                            {selectedTemplate.custom_category_name && (
+                                                                <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getTemplateCategoryColor(selectedTemplate.custom_category_id || selectedTemplate.custom_category_name).badge}`}>
+                                                                    <span className={`h-1.5 w-1.5 rounded-full ${getTemplateCategoryColor(selectedTemplate.custom_category_id || selectedTemplate.custom_category_name).dot}`} />
+                                                                    {selectedTemplate.custom_category_name}
+                                                                </span>
+                                                            )}
                                                         </div>
-                                                        <div className="space-y-1">
-                                                            <h3 className="text-sm font-bold text-zinc-900">No Approved Templates</h3>
-                                                            <p className="text-xs text-zinc-500 max-w-sm mx-auto leading-relaxed font-sans">
-                                                                Without approved message templates, you cannot launch a broadcast campaign. Message templates must first be created and submitted to Meta for verification.
-                                                            </p>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => navigate('/templates')}
-                                                            className="inline-flex items-center gap-1.5 h-9 rounded-lg bg-black text-white px-4 text-xs font-semibold shadow-sm hover:bg-zinc-800 transition-all active:scale-[0.98]"
-                                                        >
-                                                            <span>Manage Templates</span>
-                                                            <ArrowRight className="h-3.5 w-3.5" />
-                                                        </button>
                                                     </div>
-                                                ) : (
-                                                    <div className="grid max-h-[420px] grid-cols-1 gap-3 overflow-y-auto p-1 sm:grid-cols-2">
-                                                        {filteredApprovedTemplates.map((tpl) => (
-                                                            <button
-                                                                type="button"
-                                                                key={tpl.id || tpl.name}
-                                                                onClick={() => {
-                                                                    setHeaderMediaUrl('');
-                                                                    setCustomTexts({});
-                                                                    setCampaign({
-                                                                        ...campaign,
-                                                                        template_name: tpl.name,
-                                                                        template_language: tpl.language,
-                                                                        variable_mapping: cleanTemplateMapping(campaign.variable_mapping)
-                                                                    });
-                                                                }}
-                                                                aria-pressed={campaign.template_name === tpl.name && campaign.template_language === tpl.language}
-                                                                className={`flex min-h-32 min-w-0 flex-col gap-2 rounded-xl p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${
-                                                                    campaign.template_name === tpl.name && campaign.template_language === tpl.language
-                                                                        ? 'bg-blue-50 text-blue-950'
-                                                                        : 'bg-slate-50 text-slate-900 hover:bg-slate-100'
-                                                                }`}
-                                                            >
-                                                                <span className="flex w-full items-start justify-between gap-2">
-                                                                    <span className="min-w-0 break-words text-sm font-semibold" title={tpl.name}>{tpl.name}</span>
-                                                                    {campaign.template_name === tpl.name && campaign.template_language === tpl.language && <Check className="size-4 shrink-0 text-blue-700" />}
-                                                                </span>
-                                                                <span className="line-clamp-3 break-words text-xs leading-relaxed text-slate-700">
-                                                                    {tpl.components?.find(component => component.type === 'BODY')?.text || 'No preview'}
-                                                                </span>
-                                                                <span className="mt-auto flex flex-wrap gap-x-2 pt-1 text-xs text-slate-600">
-                                                                    <span className="capitalize">{tpl.category?.toLowerCase() || 'Template'}</span>
-                                                                    <span>{tpl.language}</span>
-                                                                </span>
-                                                            </button>
-                                                        ))}
-                                                        {filteredApprovedTemplates.length === 0 && (
-                                                            <div className="text-xs text-zinc-500 text-center py-8 col-span-full">
-                                                                No approved templates found matching filters.
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setIsTemplatePickerOpen(true)}
+                                                        className="shrink-0 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-50"
+                                                    >
+                                                        Change template
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <>
+                                                    {/* Single-row Filters and Search */}
+                                                    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                                                        <div className="relative min-w-0 flex-1">
+                                                            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                                                            <input
+                                                                type="text"
+                                                                aria-label="Search templates"
+                                                                placeholder="Search templates…"
+                                                                value={templateSearchQuery}
+                                                                onChange={(e) => setTemplateSearchQuery(e.target.value)}
+                                                                className="h-10 w-full rounded-lg bg-slate-100 pl-10 pr-4 text-sm text-slate-900 outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                                                            />
+                                                        </div>
+
+                                                        {(templateCategories.length > 0 || customCategoryCounts.UNCATEGORIZED < approvedTemplates.length) && (
+                                                            <Listbox value={activeCustomCategory} onChange={setActiveCustomCategory}>
+                                                                <div className="relative shrink-0 sm:w-48">
+                                                                    <ListboxButton
+                                                                        aria-label="Filter by custom category"
+                                                                        className="flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 text-left text-xs font-semibold text-slate-700 outline-none transition hover:border-slate-300 focus-visible:ring-2 focus-visible:ring-blue-600"
+                                                                    >
+                                                                        <span className="flex min-w-0 items-center gap-1.5 truncate">
+                                                                            {activeCustomCategory === 'ALL' ? (
+                                                                                <>
+                                                                                    <Folder className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                                                                    <span className="truncate">All categories ({customCategoryCounts.ALL})</span>
+                                                                                </>
+                                                                            ) : activeCustomCategory === 'UNCATEGORIZED' ? (
+                                                                                <>
+                                                                                    <span className="h-2 w-2 shrink-0 rounded-full bg-slate-400" />
+                                                                                    <span className="truncate">Uncategorized ({customCategoryCounts.UNCATEGORIZED})</span>
+                                                                                </>
+                                                                            ) : (() => {
+                                                                                const activeCat = templateCategories.find(c => String(c.id) === String(activeCustomCategory));
+                                                                                const color = getTemplateCategoryColor(activeCustomCategory);
+                                                                                return (
+                                                                                    <>
+                                                                                        <span className={`h-2 w-2 shrink-0 rounded-full ${color.dot}`} />
+                                                                                        <span className="truncate">{activeCat?.name || 'Category'} ({customCategoryCounts[activeCustomCategory] || 0})</span>
+                                                                                    </>
+                                                                                );
+                                                                            })()}
+                                                                        </span>
+                                                                        <ChevronDown className="size-3.5 shrink-0 text-slate-400" />
+                                                                    </ListboxButton>
+                                                                    <ListboxOptions
+                                                                        anchor="bottom start"
+                                                                        className="z-50 max-h-60 w-[var(--button-width)] min-w-52 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg outline-none [--anchor-gap:6px]"
+                                                                    >
+                                                                        <ListboxOption
+                                                                            value="ALL"
+                                                                            className="group flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-slate-700 data-[focus]:bg-slate-100 data-[selected]:font-semibold data-[selected]:text-blue-800"
+                                                                        >
+                                                                            <span className="flex items-center gap-2">
+                                                                                <Folder className="h-3.5 w-3.5 text-slate-400" />
+                                                                                <span>All categories</span>
+                                                                            </span>
+                                                                            <span className="text-[11px] text-slate-400">{customCategoryCounts.ALL}</span>
+                                                                        </ListboxOption>
+                                                                        {templateCategories.map((cat) => {
+                                                                            const color = getTemplateCategoryColor(cat.id);
+                                                                            return (
+                                                                                <ListboxOption
+                                                                                    key={cat.id}
+                                                                                    value={cat.id}
+                                                                                    className="group flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-slate-700 data-[focus]:bg-slate-100 data-[selected]:font-semibold data-[selected]:text-blue-800"
+                                                                                >
+                                                                                    <span className="flex min-w-0 items-center gap-2">
+                                                                                        <span className={`h-2 w-2 shrink-0 rounded-full ${color.dot}`} />
+                                                                                        <span className="truncate">{cat.name}</span>
+                                                                                    </span>
+                                                                                    <span className="text-[11px] text-slate-400">{customCategoryCounts[cat.id] || 0}</span>
+                                                                                </ListboxOption>
+                                                                            );
+                                                                        })}
+                                                                        <ListboxOption
+                                                                            value="UNCATEGORIZED"
+                                                                            className="group flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-slate-600 data-[focus]:bg-slate-100 data-[selected]:font-semibold data-[selected]:text-blue-800"
+                                                                        >
+                                                                            <span className="flex items-center gap-2">
+                                                                                <span className="h-2 w-2 shrink-0 rounded-full bg-slate-400" />
+                                                                                <span>Uncategorized</span>
+                                                                            </span>
+                                                                            <span className="text-[11px] text-slate-400">{customCategoryCounts.UNCATEGORIZED}</span>
+                                                                        </ListboxOption>
+                                                                    </ListboxOptions>
+                                                                </div>
+                                                            </Listbox>
+                                                        )}
+
+                                                        <div role="group" aria-label="Template category" className="grid h-10 w-full shrink-0 grid-cols-3 gap-0.5 rounded-lg bg-slate-100 p-1 sm:w-auto">
+                                                            {[
+                                                                { id: 'ALL', label: 'All' },
+                                                                { id: 'MARKETING', label: 'Marketing' },
+                                                                { id: 'UTILITY', label: 'Utility' }
+                                                            ].map(tab => (
+                                                                <button
+                                                                    key={tab.id}
+                                                                    type="button"
+                                                                    aria-pressed={templateCategoryFilter === tab.id}
+                                                                    onClick={() => setTemplateCategoryFilter(tab.id)}
+                                                                    className={`rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                                                                        templateCategoryFilter === tab.id
+                                                                            ? 'bg-white font-semibold text-blue-800 shadow-sm'
+                                                                            : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
+                                                                    }`}
+                                                                >
+                                                                    {tab.label}
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+
+                                                    {/* Grid template scroll list */}
+                                                    <div>
+                                                        {isLoading.templates ? (
+                                                            <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-zinc-900" /></div>
+                                                        ) : templates.filter(t => t.status === 'APPROVED').length === 0 ? (
+                                                            <div className="space-y-4 rounded-xl bg-slate-50 p-6 text-center">
+                                                                <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center border border-zinc-150 text-zinc-450 mx-auto shadow-sm">
+                                                                    <FileText className="h-4.5 w-4.5" />
+                                                                </div>
+                                                                <div className="space-y-1">
+                                                                    <h3 className="text-sm font-bold text-zinc-900">No Approved Templates</h3>
+                                                                    <p className="text-xs text-zinc-500 max-w-sm mx-auto leading-relaxed font-sans">
+                                                                        Without approved message templates, you cannot launch a broadcast campaign. Message templates must first be created and submitted to Meta for verification.
+                                                                    </p>
+                                                                </div>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => navigate('/templates')}
+                                                                    className="inline-flex items-center gap-1.5 h-9 rounded-lg bg-black text-white px-4 text-xs font-semibold shadow-sm hover:bg-zinc-800 transition-all active:scale-[0.98]"
+                                                                >
+                                                                    <span>Manage Templates</span>
+                                                                    <ArrowRight className="h-3.5 w-3.5" />
+                                                                </button>
+                                                            </div>
+                                                        ) : (
+                                                            <div className="grid max-h-[280px] grid-cols-1 gap-2.5 overflow-y-auto p-0.5 sm:grid-cols-2">
+                                                                {filteredApprovedTemplates.map((tpl) => {
+                                                                    const tplBody = tpl.components?.find(component => component.type === 'BODY')?.text || '';
+                                                                    const tplVars = parseVars(tpl.components);
+                                                                    const tplHeaderFmt = String(tpl.components?.find(c => c.type === 'HEADER')?.format || '').toUpperCase();
+                                                                    const tplNeedsSetup = tplVars.length > 0 || ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(tplHeaderFmt) || parseDynamicUrlButtons(tpl.components).length > 0;
+                                                                    return (
+                                                                        <button
+                                                                            type="button"
+                                                                            key={tpl.id || tpl.name}
+                                                                            onClick={() => {
+                                                                                setHeaderMediaUrl('');
+                                                                                setCustomTexts({});
+                                                                                setCampaign({
+                                                                                    ...campaign,
+                                                                                    template_name: tpl.name,
+                                                                                    template_language: tpl.language,
+                                                                                    variable_mapping: cleanTemplateMapping(campaign.variable_mapping)
+                                                                                });
+                                                                                if (tplNeedsSetup) {
+                                                                                    setIsTemplatePickerOpen(false);
+                                                                                }
+                                                                            }}
+                                                                            aria-pressed={campaign.template_name === tpl.name && campaign.template_language === tpl.language}
+                                                                            className={`flex min-h-28 min-w-0 flex-col gap-1.5 rounded-xl border p-3.5 text-left transition-all focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                                                                                campaign.template_name === tpl.name && campaign.template_language === tpl.language
+                                                                                    ? 'border-blue-300 bg-blue-50/80 text-blue-950 ring-1 ring-blue-500/20'
+                                                                                    : 'border-slate-200/80 bg-white text-slate-900 hover:border-slate-300 hover:bg-slate-50/70'
+                                                                            }`}
+                                                                        >
+                                                                            <span className="flex w-full items-start justify-between gap-2">
+                                                                                <span className="min-w-0 line-clamp-1 break-words text-sm font-semibold leading-snug" title={tpl.name}>{tpl.name}</span>
+                                                                                {campaign.template_name === tpl.name && campaign.template_language === tpl.language && <Check className="mt-0.5 size-4 shrink-0 text-blue-700" />}
+                                                                            </span>
+                                                                            <span className="line-clamp-2 break-words text-xs leading-relaxed text-slate-600">
+                                                                                {tplBody || 'No preview'}
+                                                                            </span>
+                                                                            <span className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-[11px] text-slate-500">
+                                                                                <span className="capitalize">{tpl.category?.toLowerCase() || 'Template'}</span>
+                                                                                <span>{tpl.language}</span>
+                                                                                {tpl.custom_category_name && (
+                                                                                    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getTemplateCategoryColor(tpl.custom_category_id || tpl.custom_category_name).badge}`}>
+                                                                                        <span className={`h-1.5 w-1.5 rounded-full ${getTemplateCategoryColor(tpl.custom_category_id || tpl.custom_category_name).dot}`} />
+                                                                                        {tpl.custom_category_name}
+                                                                                    </span>
+                                                                                )}
+                                                                            </span>
+                                                                        </button>
+                                                                    );
+                                                                })}
+                                                                {filteredApprovedTemplates.length === 0 && (
+                                                                    <div className="text-xs text-zinc-500 text-center py-8 col-span-full">
+                                                                        No approved templates found matching filters.
+                                                                    </div>
+                                                                )}
                                                             </div>
                                                         )}
                                                     </div>
-                                                )}
-                                            </div>
+                                                </>
+                                            )}
                                         </div>
 
                                         {/* Content Setup Panel */}
-                                        {selectedTemplate && (variables.length > 0 || needsHeaderMedia || dynamicUrlButtons.length > 0) && (
+                                        {selectedTemplate && (variables.length > 0 || needsHeaderMedia || dynamicUrlButtons.length > 0) && (() => {
+                                            const isHeaderReady = !needsHeaderMedia || Boolean(headerMediaUrl.trim());
+                                            const areUrlsReady = dynamicUrlButtons.every((b) =>
+                                                Boolean((campaign.variable_mapping[`_button_url_${b.index}`] || campaign.variable_mapping[`button_url_${b.index}`] || '').trim())
+                                            );
+                                            const isContentReady = mappedVariableCount === variables.length && isHeaderReady && areUrlsReady;
+                                            return (
                                             <div className="space-y-4">
                                                 <div className="flex items-start justify-between gap-3">
                                                     <div>
-                                                        <h2 className="text-base font-bold text-zinc-950">Content setup</h2>
-                                                        <p className="mt-1 text-sm text-slate-600">{variables.length ? "Map placeholders to contact fields or fixed values." : "Complete the required template fields."}</p>
+                                                        <h2 className="text-base font-bold text-slate-900">Content setup</h2>
+                                                        <p className="mt-0.5 text-sm text-slate-600">
+                                                            {variables.length ? "Map template placeholders to contact fields or fixed values." : "Complete the required media and link details below."}
+                                                        </p>
                                                     </div>
-                                                    <span className={`shrink-0 rounded px-2.5 py-0.5 text-[10px] font-mono font-bold border uppercase ${
-                                                        mappedVariableCount === variables.length 
-                                                            ? 'bg-zinc-50 text-zinc-800 border-zinc-200' 
-                                                            : 'bg-amber-50/50 text-amber-700 border-amber-100'
+                                                    <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                                                        isContentReady
+                                                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                                            : 'border-amber-200 bg-amber-50 text-amber-700'
                                                     }`}>
-                                                        {variables.length ? `${mappedVariableCount}/${variables.length} mapped` : 'No variables'}
+                                                        {variables.length
+                                                            ? `${mappedVariableCount}/${variables.length} mapped`
+                                                            : isContentReady ? 'Ready' : 'Action needed'}
                                                     </span>
                                                 </div>
 
@@ -2334,24 +2510,24 @@ export default function Broadcast({ defaultTab = 'new' }) {
                                                                     </p>
                                                                 </div>
                                                                 <div className="flex flex-col justify-start">
-                                                                    <label className="mb-1.5 block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">Public media URL</label>
+                                                                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">Media URL</label>
                                                                     <div className="relative">
-                                                                        <LinkIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+                                                                        <LinkIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                                                                         <input
                                                                             type="url"
                                                                             required
                                                                             placeholder="https://..."
-                                                                            className={`h-10 w-full rounded-lg pl-9 text-xs border ${
+                                                                            className={`h-10 w-full rounded-lg border pl-9 pr-3 text-sm text-slate-900 outline-none transition ${
                                                                                 headerMediaUrl.trim() 
-                                                                                    ? 'border-zinc-200 focus:border-black focus:ring-0' 
-                                                                                    : 'border-amber-250 bg-amber-50/20 focus:border-amber-400 focus:ring-0'
-                                                                            } transition-all`}
+                                                                                    ? 'border-slate-200 bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15' 
+                                                                                    : 'border-amber-300 bg-amber-50/30 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/15'
+                                                                            }`}
                                                                             value={headerMediaUrl}
                                                                             onChange={(e) => syncHeaderMediaUrl(e.target.value)}
                                                                         />
                                                                     </div>
-                                                                    <p className="mt-2 flex items-start gap-1 text-[10px] text-zinc-400 leading-normal">
-                                                                        <Info className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-zinc-400" />
+                                                                    <p className="mt-2 flex items-start gap-1 text-xs text-slate-500 leading-normal">
+                                                                        <Info className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-slate-400" />
                                                                         {selectedHeaderFormat === 'IMAGE' && 'Direct HTTPS URL ending in .jpg or .png'}
                                                                         {selectedHeaderFormat === 'VIDEO' && 'Direct HTTPS URL ending in .mp4 or .3gp'}
                                                                         {selectedHeaderFormat === 'DOCUMENT' && 'Direct HTTPS URL to public document'}
@@ -2368,54 +2544,82 @@ export default function Broadcast({ defaultTab = 'new' }) {
                                                         const fixedText = !isField ? rawVal : '';
 
                                                         return (
-                                                            <div key={`button-url-${button.index}`} className="rounded-xl border border-zinc-150 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.01)]">
-                                                                <div className="flex items-center justify-between mb-2">
-                                                                    <label className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">
-                                                                        URL button · {button.text}
-                                                                    </label>
-                                                                    <span className="text-[10px] font-mono font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded uppercase">Dynamic URL</span>
+                                                            <div key={`button-url-${button.index}`} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                                                                <div className="mb-3 flex items-center justify-between gap-2">
+                                                                    <span className="text-xs font-semibold text-slate-900">
+                                                                        Website button: {button.text}
+                                                                    </span>
+                                                                    <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                                                        Dynamic link
+                                                                    </span>
                                                                 </div>
 
                                                                 <div className="space-y-3">
                                                                     <div>
-                                                                        <label className="mb-1 block text-[10px] font-medium text-zinc-500 uppercase tracking-wider font-mono">
-                                                                            Map to Contact Field (Magic Link)
+                                                                        <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                                                                            Use a contact field
                                                                         </label>
-                                                                        <select
-                                                                            className="h-9 w-full rounded-lg border-zinc-200 bg-white text-xs text-zinc-700 focus:border-black focus:ring-0 transition-all"
+                                                                        <Listbox
                                                                             value={selectedField}
-                                                                            onChange={(e) => handleButtonUrlParamChange(button.index, e.target.value)}
+                                                                            onChange={(val) => handleButtonUrlParamChange(button.index, val)}
                                                                         >
-                                                                            <option value="">-- Select Contact Field (e.g. Magic Link) --</option>
-                                                                            {availableCustomFields.map(field => (
-                                                                                <option key={field} value={`field:${field}`}>{field}</option>
-                                                                            ))}
-                                                                        </select>
+                                                                            <ListboxButton className="flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 text-left text-sm text-slate-800 outline-none transition hover:border-slate-300 focus-visible:ring-2 focus-visible:ring-blue-600">
+                                                                                <span className={`truncate ${selectedField ? 'text-slate-900' : 'text-slate-500'}`}>
+                                                                                    {selectedField ? selectedField.slice(6) : 'Select a contact field (optional)'}
+                                                                                </span>
+                                                                                <ChevronDown className="size-4 shrink-0 text-slate-400" />
+                                                                            </ListboxButton>
+                                                                            <ListboxOptions
+                                                                                anchor="bottom start"
+                                                                                aria-label={`Contact field for ${button.text}`}
+                                                                                className="z-50 max-h-56 w-[var(--button-width)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg outline-none [--anchor-gap:6px]"
+                                                                            >
+                                                                                <ListboxOption
+                                                                                    value=""
+                                                                                    className="group flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-sm text-slate-600 data-[focus]:bg-slate-100 data-[selected]:font-semibold data-[selected]:text-blue-800"
+                                                                                >
+                                                                                    <span>None (use fixed value below)</span>
+                                                                                    <Check className="invisible size-4 shrink-0 group-data-[selected]:visible" />
+                                                                                </ListboxOption>
+                                                                                {availableCustomFields.length > 0 ? (
+                                                                                    availableCustomFields.map(field => (
+                                                                                        <ListboxOption
+                                                                                            key={field}
+                                                                                            value={`field:${field}`}
+                                                                                            className="group flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-sm text-slate-700 data-[focus]:bg-slate-100 data-[selected]:font-semibold data-[selected]:text-blue-800"
+                                                                                        >
+                                                                                            <span className="min-w-0 break-all">{field}</span>
+                                                                                            <Check className="invisible size-4 shrink-0 group-data-[selected]:visible" />
+                                                                                        </ListboxOption>
+                                                                                    ))
+                                                                                ) : (
+                                                                                    <div className="px-2.5 py-2 text-xs text-slate-400">
+                                                                                        No custom contact fields found. Enter a fixed value below.
+                                                                                    </div>
+                                                                                )}
+                                                                            </ListboxOptions>
+                                                                        </Listbox>
                                                                     </div>
 
-                                                                    <div className="relative flex py-1 items-center">
-                                                                        <div className="flex-grow border-t border-zinc-100"></div>
-                                                                        <span className="flex-shrink mx-2 text-[10px] text-zinc-400 font-mono uppercase">Or enter fixed dynamic value</span>
-                                                                        <div className="flex-grow border-t border-zinc-100"></div>
+                                                                    <div className="relative flex items-center py-0.5">
+                                                                        <div className="flex-grow border-t border-slate-100"></div>
+                                                                        <span className="mx-2.5 flex-shrink text-xs text-slate-400">or enter a fixed value</span>
+                                                                        <div className="flex-grow border-t border-slate-100"></div>
                                                                     </div>
 
                                                                     <div>
                                                                         <input
                                                                             type="text"
-                                                                            placeholder={`Fixed value for "${button.text}" URL`}
-                                                                            className={`h-9 w-full rounded-lg text-xs border ${
-                                                                                fixedText
-                                                                                    ? 'border-zinc-200 focus:border-black focus:ring-0 bg-white' 
-                                                                                    : 'border-zinc-200 bg-zinc-50/50 focus:border-zinc-300 focus:ring-0'
-                                                                            } transition-all`}
+                                                                            placeholder={`e.g. promo-2026 or tracking code`}
+                                                                            className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
                                                                             value={fixedText}
                                                                             onChange={(e) => handleButtonUrlParamChange(button.index, e.target.value)}
                                                                         />
                                                                     </div>
                                                                 </div>
 
-                                                                <p className="mt-2 text-[10px] text-zinc-400 font-sans leading-relaxed">
-                                                                    Template URL: <code className="font-mono bg-zinc-50 px-1 py-0.5 rounded text-zinc-600">{button.url}</code>
+                                                                <p className="mt-2.5 text-xs text-slate-500 leading-relaxed">
+                                                                    Link pattern: <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">{button.url}</code>
                                                                 </p>
                                                             </div>
                                                         );
@@ -2513,7 +2717,8 @@ export default function Broadcast({ defaultTab = 'new' }) {
                                                     )) : null}
                                                 </div>
                                             </div>
-                                        )}
+                                            );
+                                        })()}
                                     </div>
                                 <aside className="min-w-0 space-y-3 lg:sticky lg:top-6">
                                     <h2 id="broadcast-live-preview" className="scroll-mt-24 text-base font-semibold text-slate-900">Live preview</h2>
