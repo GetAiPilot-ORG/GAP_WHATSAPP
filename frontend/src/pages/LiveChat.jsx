@@ -398,6 +398,7 @@ export default function LiveChat() {
     const [focusAliasOnOpen, setFocusAliasOnOpen] = useState(false)
     const [replyingTo, setReplyingTo] = useState(null)
     const [activeChatMenuId, setActiveChatMenuId] = useState(null)
+    const [chatMenuAnchor, setChatMenuAnchor] = useState(null)
     const [activeMessageMenuId, setActiveMessageMenuId] = useState(null)
     const [messageMenuAnchor, setMessageMenuAnchor] = useState(null)
     const [forwardingMessage, setForwardingMessage] = useState(null)
@@ -544,6 +545,7 @@ export default function LiveChat() {
             }
             if (activeChatMenuId && !e.target.closest('[data-chat-row-menu]')) {
                 setActiveChatMenuId(null)
+                setChatMenuAnchor(null)
             }
             if (showTimeTooltip && !e.target.closest('[data-time-tooltip]')) {
                 setShowTimeTooltip(false)
@@ -3485,7 +3487,15 @@ export default function LiveChat() {
                         </div>
                     </div>
 
-                    <div className="flex-1 overflow-y-auto custom-scrollbar">
+                    <div
+                        className="flex-1 overflow-y-auto custom-scrollbar"
+                        onScroll={() => {
+                            if (activeChatMenuId) {
+                                setActiveChatMenuId(null)
+                                setChatMenuAnchor(null)
+                            }
+                        }}
+                    >
                         {chatsLoadState === 'loading' && chats.length === 0 ? (
                             <ChatListLoadingSkeleton />
                         ) : chatsLoadState === 'error' && chats.length === 0 ? (
@@ -3555,7 +3565,19 @@ export default function LiveChat() {
                                                     data-chat-row-menu
                                                     onClick={(e) => {
                                                         e.stopPropagation()
-                                                        setActiveChatMenuId(prev => idsEqual(prev, chat.id) ? null : chat.id)
+                                                        const isClosing = activeChatMenuId && idsEqual(activeChatMenuId, chat.id)
+                                                        if (isClosing) {
+                                                            setActiveChatMenuId(null)
+                                                            setChatMenuAnchor(null)
+                                                            return
+                                                        }
+                                                        const rect = e.currentTarget.getBoundingClientRect()
+                                                        setChatMenuAnchor({
+                                                            bottom: Math.max(12, window.innerHeight - rect.top + 6),
+                                                            right: Math.max(8, window.innerWidth - rect.right),
+                                                            maxHeight: Math.max(80, rect.top - 14),
+                                                        })
+                                                        setActiveChatMenuId(chat.id)
                                                     }}
                                                     className={`ml-0.5 flex h-7 w-7 items-center justify-center rounded-full text-[#54656f] transition hover:bg-black/5 ${activeChatMenuId && idsEqual(activeChatMenuId, chat.id) ? 'bg-black/5 opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
                                                     title="Chat actions"
@@ -3591,7 +3613,12 @@ export default function LiveChat() {
                                         <div
                                             data-chat-row-menu
                                             onClick={(e) => e.stopPropagation()}
-                                            className="absolute right-3 top-12 z-40 w-56 overflow-hidden rounded-lg border border-gray-200 bg-white py-2 shadow-[0_8px_24px_rgba(11,20,26,0.18)]"
+                                            style={chatMenuAnchor ? {
+                                                bottom: `${chatMenuAnchor.bottom}px`,
+                                                right: `${chatMenuAnchor.right}px`,
+                                                maxHeight: `${chatMenuAnchor.maxHeight}px`,
+                                            } : undefined}
+                                            className={`${chatMenuAnchor ? 'fixed z-50' : 'absolute right-3 bottom-12 z-40'} w-56 overflow-y-auto rounded-lg border border-gray-200 bg-white py-2 shadow-[0_8px_24px_rgba(11,20,26,0.18)]`}
                                         >
                                             <button
                                                 type="button"
