@@ -237,14 +237,14 @@ function WhatsAppConnectContent() {
         setEmbedStatus('saving')
         setEmbedError('')
         const controller = new AbortController()
-        const timeoutMessage = 'Meta connection could not finish within 45 seconds. Refresh your accounts before retrying; your number may already be saved.'
+        const timeoutMessage = 'Meta connection could not finish within 60 seconds. Refresh your accounts before retrying; your number may already be saved.'
         // A UI timer is necessary as well as aborting fetch: a stalled transport
         // must never leave the button spinning indefinitely.
         const saveTimer = setTimeout(() => {
             controller.abort()
             setEmbedError(timeoutMessage)
             setEmbedStatus('error')
-        }, 45000)
+        }, 60000)
         try {
             // Meta may deliver the FINISH message just after the login callback.
             if (!capturedMetaSessionRef.current?.phone_number_id) {

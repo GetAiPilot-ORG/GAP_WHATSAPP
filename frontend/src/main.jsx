@@ -35,10 +35,14 @@ window.fetch = async (...args) => {
   return originalFetch(resource, config);
 };
 
-createRoot(document.getElementById('root')).render(
-  <StrictMode>
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
-  </StrictMode>,
-)
+const rootElement = document.getElementById('root')
+if (rootElement) {
+  rootElement.removeAttribute('data-static-shell')
+  createRoot(rootElement).render(
+    <StrictMode>
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
+    </StrictMode>,
+  )
+}

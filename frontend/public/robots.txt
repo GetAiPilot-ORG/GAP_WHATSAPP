@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://wb.getaipilot.in/sitemap.xml

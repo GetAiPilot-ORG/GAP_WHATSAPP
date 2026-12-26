@@ -3,8 +3,9 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { io } from 'socket.io-client'
-import { Plus, Search, Filter, MoreHorizontal, FileText, CheckCircle, Clock, XCircle, Image as ImageIcon, Video, Trash2, Link as LinkIcon, Phone, AlertCircle, RefreshCw, UploadCloud, Type, MessageSquareText, MousePointerClick, ChevronDown, Loader2, Check, CheckCheck, MessageSquare, Image, ExternalLink, ArrowRight, ShieldCheck, HelpCircle, Tag, Building2, Target, Sparkles, LockKeyhole, CalendarDays } from 'lucide-react'
+import { Plus, Search, Filter, MoreHorizontal, FileText, CheckCircle, Clock, XCircle, Image as ImageIcon, Video, Trash2, Link as LinkIcon, Phone, AlertCircle, RefreshCw, UploadCloud, Type, MessageSquareText, MousePointerClick, ChevronDown, Loader2, Check, CheckCheck, MessageSquare, Image, ExternalLink, ArrowRight, ShieldCheck, HelpCircle, Tag, Building2, Target, Sparkles, LockKeyhole, CalendarDays, Folder, FolderPlus, Pencil } from 'lucide-react'
 import Modal from '../components/Modal'
+import TemplateCategorySelector from '../components/TemplateCategorySelector'
 import { useAuth } from '../context/AuthContext'
 import { useWhatsAppAccounts } from '../context/WhatsAppAccountContext'
 import { useDialog } from '../context/DialogContext'
@@ -123,8 +124,11 @@ export default function Templates({ defaultView = 'MY_TEMPLATES' }) {
     const [iscreateOpen, setIsCreateOpen] = useState(false)
     const [selectedTemplate, setSelectedTemplate] = useState(null)
     const [activeTab, setActiveTab] = useState('ALL') // ALL, MARKETING, UTILITY, AUTHENTICATION
+    const [activeCustomCategory, setActiveCustomCategory] = useState('ALL') // ALL, UNCATEGORIZED, or category UUID
     const [activeStatus, setActiveStatus] = useState('APPROVED') // APPROVED, PENDING, DRAFT
     const [showCategoryDropdown, setShowCategoryDropdown] = useState(false)
+    const [isManageCategoriesOpen, setIsManageCategoriesOpen] = useState(false)
+    const [assigningTemplateKey, setAssigningTemplateKey] = useState('')
     const [templateSearch, setTemplateSearch] = useState('')
     const containerRef = useRef(null)
 
@@ -142,6 +146,20 @@ export default function Templates({ defaultView = 'MY_TEMPLATES' }) {
         enabled: !!session?.access_token && !!templateAccountId,
         refetchInterval: query => query.state.data?.some(template => template.status === 'PENDING') ? 30000 : false,
     })
+    const { data: templateCategoriesData = { categories: [], migration_pending: false } } = useQuery({
+        queryKey: ['whatsapp-template-categories'],
+        queryFn: async () => {
+            const res = await apiCall(`${API_URL}/api/whatsapp/template-categories`);
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) return { categories: [], migration_pending: false };
+            return {
+                categories: Array.isArray(json.categories) ? json.categories : [],
+                migration_pending: Boolean(json.migration_pending),
+            };
+        },
+        enabled: !!session?.access_token,
+    });
+    const templateCategories = templateCategoriesData.categories || [];
     const { data: officialLibrary = [], isLoading: libraryLoading, error: libraryError } = useQuery({
         queryKey: ['meta-template-library', 'v4', templateAccountId],
         queryFn: async () => {
@@ -230,12 +248,18 @@ export default function Templates({ defaultView = 'MY_TEMPLATES' }) {
         return allTemplatesList.filter(t => t.status === 'DRAFT' || t.status === 'REJECTED').length;
     }, [allTemplatesList]);
 
-    // Compute filtered list based on dropdown and status tabs
+    // Compute filtered list based on dropdown, custom category, and status tabs
     const filteredTemplates = useMemo(() => {
         return allTemplatesList.filter(t => {
             const matchCategory = activeTab === 'ALL' || t.category === activeTab;
+            const matchCustomCategory =
+                activeCustomCategory === 'ALL'
+                    ? true
+                    : activeCustomCategory === 'UNCATEGORIZED'
+                        ? !t.custom_category_id
+                        : String(t.custom_category_id || '') === activeCustomCategory;
             const body = t.components?.find(component => component.type === 'BODY')?.text || ''
-            const matchSearch = !templateSearch.trim() || `${t.name} ${body}`.toLowerCase().includes(templateSearch.trim().toLowerCase())
+            const matchSearch = !templateSearch.trim() || `${t.name} ${body} ${t.custom_category_name || ''}`.toLowerCase().includes(templateSearch.trim().toLowerCase())
 
             let matchStatus = false;
             if (activeStatus === 'APPROVED') {
@@ -247,9 +271,69 @@ export default function Templates({ defaultView = 'MY_TEMPLATES' }) {
                 matchStatus = t.status === 'DRAFT' || t.status === 'REJECTED';
             }
 
-            return matchCategory && matchStatus && matchSearch;
+            return matchCategory && matchCustomCategory && matchStatus && matchSearch;
         });
-    }, [allTemplatesList, activeTab, activeStatus, templateSearch]);
+    }, [allTemplatesList, activeTab, activeCustomCategory, activeStatus, templateSearch]);
+
+    const customCategoryCounts = useMemo(() => {
+        const counts = { ALL: 0, UNCATEGORIZED: 0 };
+        for (const t of allTemplatesList) {
+            const matchStatus =
+                activeStatus === 'APPROVED'
+                    ? t.status === 'APPROVED'
+                    : activeStatus === 'PENDING'
+                        ? t.status === 'PENDING'
+                        : t.status === 'DRAFT' || t.status === 'REJECTED';
+            const matchMetaCat = activeTab === 'ALL' || t.category === activeTab;
+            if (!matchStatus || !matchMetaCat) continue;
+            counts.ALL += 1;
+            if (!t.custom_category_id) {
+                counts.UNCATEGORIZED += 1;
+            } else {
+                const cid = String(t.custom_category_id);
+                counts[cid] = (counts[cid] || 0) + 1;
+            }
+        }
+        return counts;
+    }, [allTemplatesList, activeStatus, activeTab]);
+
+    const handleAssignTemplateCategory = async (template, nextCategoryId) => {
+        const key = `${template.local_id || template.id || template.name}::${template.language || 'en_US'}`;
+        setAssigningTemplateKey(key);
+        try {
+            const res = await apiCall(`${API_URL}/api/whatsapp/templates/category`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    local_id: template.local_id || null,
+                    name: template.name,
+                    language: template.language || 'en_US',
+                    wa_account_id: templateAccountId,
+                    custom_category_id: nextCategoryId || null,
+                }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(json.error || 'Could not update template category');
+
+            const nextName = json.template?.custom_category_name || null;
+            queryClient.setQueryData(['whatsapp-templates', templateAccountId], (old) => {
+                if (!Array.isArray(old)) return old;
+                return old.map((item) => {
+                    const same =
+                        (template.local_id && item.local_id === template.local_id) ||
+                        (item.name === template.name && (item.language || 'en_US') === (template.language || 'en_US'));
+                    return same
+                        ? { ...item, custom_category_id: nextCategoryId || null, custom_category_name: nextName }
+                        : item;
+                });
+            });
+            notify.success(nextName ? `Moved to "${nextName}"` : 'Removed from category');
+        } catch (err) {
+            alertDialog(err.message || 'Could not update template category', { title: 'Category update failed', tone: 'danger' });
+        } finally {
+            setAssigningTemplateKey('');
+        }
+    };
 
     useGSAP(() => {
         if (!containerRef.current) return
@@ -373,6 +457,8 @@ export default function Templates({ defaultView = 'MY_TEMPLATES' }) {
                     apiCall={apiCall}
                     initialData={prefilledTemplate}
                     waAccountId={templateAccountId}
+                    templateCategories={templateCategories}
+                    onCategoryCreated={() => queryClient.invalidateQueries({ queryKey: ['whatsapp-template-categories'] })}
                 />
                 <ViewTemplateModal
                     template={selectedTemplate}
@@ -651,6 +737,8 @@ export default function Templates({ defaultView = 'MY_TEMPLATES' }) {
                     apiCall={apiCall}
                     initialData={prefilledTemplate}
                     waAccountId={templateAccountId}
+                    templateCategories={templateCategories}
+                    onCategoryCreated={() => queryClient.invalidateQueries({ queryKey: ['whatsapp-template-categories'] })}
                 />
                 <ViewTemplateModal
                     template={selectedTemplate}
@@ -780,6 +868,63 @@ export default function Templates({ defaultView = 'MY_TEMPLATES' }) {
                             Sync Status
                         </button>
                     </div>
+                </div>
+
+                {/* Custom Categories Bar */}
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+                            <Folder className="h-3.5 w-3.5 text-slate-400" />
+                            Categories:
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => setActiveCustomCategory('ALL')}
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${activeCustomCategory === 'ALL'
+                                ? 'border-[#128C7E] bg-[#E7F8EE] text-[#075E54]'
+                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                }`}
+                        >
+                            <span>All</span>
+                            <span className="text-[10px] opacity-75">{customCategoryCounts.ALL}</span>
+                        </button>
+                        {templateCategories.map((cat) => {
+                            const active = activeCustomCategory === cat.id;
+                            return (
+                                <button
+                                    key={cat.id}
+                                    type="button"
+                                    onClick={() => setActiveCustomCategory(cat.id)}
+                                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${active
+                                        ? 'border-[#128C7E] bg-[#E7F8EE] text-[#075E54]'
+                                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                        }`}
+                                >
+                                    <span>{cat.name}</span>
+                                    <span className="text-[10px] opacity-75">{customCategoryCounts[cat.id] || 0}</span>
+                                </button>
+                            );
+                        })}
+                        <button
+                            type="button"
+                            onClick={() => setActiveCustomCategory('UNCATEGORIZED')}
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${activeCustomCategory === 'UNCATEGORIZED'
+                                ? 'border-[#128C7E] bg-[#E7F8EE] text-[#075E54]'
+                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                }`}
+                        >
+                            <span>Uncategorized</span>
+                            <span className="text-[10px] opacity-75">{customCategoryCounts.UNCATEGORIZED}</span>
+                        </button>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setIsManageCategoriesOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-[#ccd4de] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0b74c9] transition hover:bg-slate-50"
+                    >
+                        <FolderPlus className="h-3.5 w-3.5" />
+                        Manage Categories
+                    </button>
                 </div>
             </div>
 
@@ -916,6 +1061,28 @@ export default function Templates({ defaultView = 'MY_TEMPLATES' }) {
                                                         <span>{formatTemplateLanguage(template.language)}</span>
                                                     </p>
                                                 </div>
+                                            </div>
+                                            <div
+                                                className="shrink-0"
+                                                onClick={(e) => e.stopPropagation()}
+                                            >
+                                                <select
+                                                    aria-label={`Category for ${template.name}`}
+                                                    value={template.custom_category_id || ''}
+                                                    disabled={assigningTemplateKey === `${template.local_id || template.id || template.name}::${template.language || 'en_US'}`}
+                                                    onChange={(e) => handleAssignTemplateCategory(template, e.target.value)}
+                                                    className={`max-w-[125px] truncate rounded-full border px-2 py-0.5 text-[10px] font-semibold outline-none transition cursor-pointer ${template.custom_category_id
+                                                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:border-emerald-300'
+                                                        : 'border-slate-200 bg-slate-50 text-slate-500 hover:border-slate-300'
+                                                        }`}
+                                                >
+                                                    <option value="">+ Category</option>
+                                                    {templateCategories.map((cat) => (
+                                                        <option key={cat.id} value={cat.id}>
+                                                            {cat.name}
+                                                        </option>
+                                                    ))}
+                                                </select>
                                             </div>
                                         </div>
 
@@ -1061,6 +1228,23 @@ export default function Templates({ defaultView = 'MY_TEMPLATES' }) {
                 apiCall={apiCall}
                 initialData={prefilledTemplate}
                 waAccountId={templateAccountId}
+                templateCategories={templateCategories}
+                onCategoryCreated={() => queryClient.invalidateQueries({ queryKey: ['whatsapp-template-categories'] })}
+            />
+            <ManageTemplateCategoriesModal
+                isOpen={isManageCategoriesOpen}
+                onClose={() => setIsManageCategoriesOpen(false)}
+                categories={templateCategories}
+                migrationPending={templateCategoriesData.migration_pending}
+                apiCall={apiCall}
+                confirmDialog={confirmDialog}
+                onChanged={() => {
+                    queryClient.invalidateQueries({ queryKey: ['whatsapp-template-categories'] });
+                    queryClient.invalidateQueries({ queryKey: ['whatsapp-templates'] });
+                }}
+                onDeletedCategory={(deletedId) => {
+                    if (activeCustomCategory === deletedId) setActiveCustomCategory('ALL');
+                }}
             />
             <ViewTemplateModal
                 template={selectedTemplate}
@@ -1258,13 +1442,14 @@ function ViewTemplateModal({ template, onClose, onAddToMyTemplates }) {
     )
 }
 
-function CreateTemplateModal({ isOpen, onClose, onSuccess, apiCall, initialData, waAccountId }) {
+function CreateTemplateModal({ isOpen, onClose, onSuccess, apiCall, initialData, waAccountId, templateCategories = [], onCategoryCreated }) {
     const isPreApproved = initialData?.source === 'meta_library';
     const isOfficialLibrary = initialData?.source === 'meta_library'
     const usesAuthenticationModel = isOfficialLibrary && initialData?.category === 'AUTHENTICATION'
     const [data, setData] = useState({
         name: '',
         category: 'MARKETING',
+        customCategoryId: '',
         language: 'en_US',
         headerType: 'NONE', // NONE, IMAGE, TEXT, VIDEO
         headerText: '',
@@ -1316,6 +1501,7 @@ function CreateTemplateModal({ isOpen, onClose, onSuccess, apiCall, initialData,
             setData({
                 name: initialData.name || '',
                 category: initialData.category || 'MARKETING',
+                customCategoryId: '',
                 language: initialData.language || 'en_US',
                 headerType: headerComp?.format || 'NONE',
                 headerText: headerComp?.text || '',
@@ -1347,6 +1533,7 @@ function CreateTemplateModal({ isOpen, onClose, onSuccess, apiCall, initialData,
             setData({
                 name: '',
                 category: 'MARKETING',
+                customCategoryId: '',
                 language: 'en_US',
                 headerType: 'NONE',
                 headerText: '',
@@ -1406,6 +1593,7 @@ function CreateTemplateModal({ isOpen, onClose, onSuccess, apiCall, initialData,
             const formData = new FormData();
             formData.append('name', normalizedName);
             formData.append('category', data.category);
+            if (data.customCategoryId) formData.append('custom_category_id', data.customCategoryId);
             formData.append('language', data.language);
             formData.append('wa_account_id', waAccountId);
             if (isOfficialLibrary) {
@@ -1653,6 +1841,16 @@ function CreateTemplateModal({ isOpen, onClose, onSuccess, apiCall, initialData,
                                         disabled={isPreApproved}
                                     />
                                 </div>
+                            </div>
+
+                            <div className="mt-4 border-t border-gray-100 pt-4">
+                                <TemplateCategorySelector
+                                    categories={templateCategories}
+                                    value={data.customCategoryId}
+                                    onChange={val => setData({ ...data, customCategoryId: val })}
+                                    apiCall={apiCall}
+                                    onCategoryCreated={onCategoryCreated}
+                                />
                             </div>
                         </section>
 
@@ -1995,6 +2193,230 @@ function CreateTemplateModal({ isOpen, onClose, onSuccess, apiCall, initialData,
                     >
                         {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                         {isSubmitting ? 'Submitting...' : 'Submit for review'}
+                    </button>
+                </div>
+            </div>
+        </Modal>
+    )
+}
+
+function ManageTemplateCategoriesModal({
+    isOpen,
+    onClose,
+    categories = [],
+    migrationPending = false,
+    apiCall,
+    confirmDialog,
+    onChanged,
+    onDeletedCategory,
+}) {
+    const [newName, setNewName] = useState('')
+    const [creating, setCreating] = useState(false)
+    const [editingId, setEditingId] = useState('')
+    const [editingName, setEditingName] = useState('')
+    const [busyId, setBusyId] = useState('')
+    const [error, setError] = useState('')
+
+    useEffect(() => {
+        if (isOpen) {
+            setError('')
+            setEditingId('')
+            setEditingName('')
+        }
+    }, [isOpen])
+
+    const handleCreate = async (e) => {
+        e.preventDefault()
+        const trimmed = newName.trim().replace(/\s+/g, ' ')
+        if (!trimmed) {
+            setError('Enter a category name.')
+            return
+        }
+        setCreating(true)
+        setError('')
+        try {
+            const res = await apiCall(`${API_URL}/api/whatsapp/template-categories`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: trimmed }),
+            })
+            const json = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(json.error || 'Could not create category')
+            setNewName('')
+            notify.success(`Category "${json.category?.name || trimmed}" created`)
+            onChanged?.()
+        } catch (err) {
+            setError(err.message || 'Could not create category')
+        } finally {
+            setCreating(false)
+        }
+    }
+
+    const handleRename = async (id) => {
+        const trimmed = editingName.trim().replace(/\s+/g, ' ')
+        if (!trimmed) {
+            setError('Enter a category name.')
+            return
+        }
+        setBusyId(id)
+        setError('')
+        try {
+            const res = await apiCall(`${API_URL}/api/whatsapp/template-categories/${id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: trimmed }),
+            })
+            const json = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(json.error || 'Could not rename category')
+            setEditingId('')
+            setEditingName('')
+            notify.success(`Renamed to "${json.category?.name || trimmed}"`)
+            onChanged?.()
+        } catch (err) {
+            setError(err.message || 'Could not rename category')
+        } finally {
+            setBusyId('')
+        }
+    }
+
+    const handleDelete = async (cat) => {
+        const ok = await confirmDialog(
+            `Delete category "${cat.name}"? Templates inside it will not be deleted — they will simply become Uncategorized.`,
+            { title: 'Delete category', confirmLabel: 'Delete', tone: 'danger' }
+        )
+        if (!ok) return
+        setBusyId(cat.id)
+        setError('')
+        try {
+            const res = await apiCall(`${API_URL}/api/whatsapp/template-categories/${cat.id}`, {
+                method: 'DELETE',
+            })
+            const json = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(json.error || 'Could not delete category')
+            notify.success(`Category "${cat.name}" deleted`)
+            onDeletedCategory?.(cat.id)
+            onChanged?.()
+        } catch (err) {
+            setError(err.message || 'Could not delete category')
+        } finally {
+            setBusyId('')
+        }
+    }
+
+    return (
+        <Modal isOpen={isOpen} onClose={onClose} title="Manage Template Categories">
+            <div className="space-y-4">
+                {migrationPending && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                        Run the template categories SQL migration in Supabase to save categories.
+                    </div>
+                )}
+
+                <form onSubmit={handleCreate} className="flex gap-2">
+                    <input
+                        type="text"
+                        maxLength={40}
+                        value={newName}
+                        onChange={(e) => setNewName(e.target.value)}
+                        placeholder="New category name (e.g. Onboarding, Offers)"
+                        className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                    />
+                    <button
+                        type="submit"
+                        disabled={creating}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b74c9] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0867b4] disabled:opacity-60"
+                    >
+                        {creating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                        Add
+                    </button>
+                </form>
+
+                {error && <p className="text-xs font-medium text-rose-600">{error}</p>}
+
+                <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                    {categories.length === 0 ? (
+                        <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                            No custom categories yet. Create one above to organize your templates.
+                        </p>
+                    ) : (
+                        categories.map((cat) => (
+                            <div key={cat.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
+                                {editingId === cat.id ? (
+                                    <div className="flex flex-1 items-center gap-2">
+                                        <input
+                                            type="text"
+                                            maxLength={40}
+                                            value={editingName}
+                                            onChange={(e) => setEditingName(e.target.value)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                    e.preventDefault()
+                                                    void handleRename(cat.id)
+                                                } else if (e.key === 'Escape') {
+                                                    setEditingId('')
+                                                }
+                                            }}
+                                            className="flex-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 outline-none focus:border-blue-500"
+                                        />
+                                        <button
+                                            type="button"
+                                            disabled={busyId === cat.id}
+                                            onClick={() => handleRename(cat.id)}
+                                            className="rounded bg-[#0b74c9] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0867b4]"
+                                        >
+                                            Save
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setEditingId('')}
+                                            className="rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-600"
+                                        >
+                                            Cancel
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <>
+                                        <span className="flex items-center gap-2 text-sm font-medium text-slate-800">
+                                            <Tag className="h-3.5 w-3.5 text-emerald-600" />
+                                            {cat.name}
+                                        </span>
+                                        <div className="flex items-center gap-1">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setEditingId(cat.id)
+                                                    setEditingName(cat.name)
+                                                    setError('')
+                                                }}
+                                                className="rounded p-1.5 text-slate-400 hover:bg-white hover:text-slate-700"
+                                                title="Rename category"
+                                            >
+                                                <Pencil className="h-3.5 w-3.5" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={busyId === cat.id}
+                                                onClick={() => handleDelete(cat)}
+                                                className="rounded p-1.5 text-slate-400 hover:bg-white hover:text-rose-600"
+                                                title="Delete category"
+                                            >
+                                                <Trash2 className="h-3.5 w-3.5" />
+                                            </button>
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+                        ))
+                    )}
+                </div>
+
+                <div className="flex justify-end border-t border-slate-100 pt-3">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                        Done
                     </button>
                 </div>
             </div>

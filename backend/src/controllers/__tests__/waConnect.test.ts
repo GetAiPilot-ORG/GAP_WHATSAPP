@@ -179,3 +179,92 @@ test('signed onboarding account updates are acknowledged without a phone mapping
         console.error = originalError;
     }
 });
+
+test('skips /register and saves immediately when Meta already reports phone status CONNECTED', async () => {
+    const originalFetch = globalThis.fetch;
+    const originalFrom = supabase.from;
+    const originalUpdate = AccountHealthService.updateHealth;
+    let registerCalled = false;
+    let saved: any = null;
+    let finishHealth!: () => void;
+    const healthFinished = new Promise<void>(resolve => { finishHealth = resolve; });
+    supabase.from = () => ({
+        select: () => {
+            const chain: any = { eq: () => chain, maybeSingle: async () => ({ data: { id: 'account-connected' }, error: null }) };
+            return chain;
+        },
+        upsert: (row: any) => {
+            saved = { ...row, id: 'account-connected' };
+            return { select: async () => ({ data: [saved], error: null }) };
+        }
+    });
+    AccountHealthService.updateHealth = async () => { finishHealth(); return saved; };
+    globalThis.fetch = (async (input: any) => {
+        const url = String(input);
+        if (url.endsWith('/register')) registerCalled = true;
+        const payload = url.includes('/oauth/access_token') ? { access_token: 'signup-token' }
+            : url.includes('/subscribed_apps') ? { success: true }
+            : url.includes('/message_templates') ? {}
+            : url.includes('/debug_token') ? { data: { is_valid: true, scopes: ['whatsapp_business_messaging'] } }
+            : { id: 'phone-connected', display_phone_number: '+917089293776', verified_name: 'Shibtain', status: 'CONNECTED' };
+        return new Response(JSON.stringify(payload));
+    }) as typeof fetch;
+    try {
+        const res = response();
+        await connectCallback({ organization_id: 'org-1', body: { code: 'code', waba_id: 'waba-1', phone_number_id: 'phone-connected' } }, res as any);
+        assert.equal(res.statusCode, 200);
+        assert.equal(res.body.success, true);
+        assert.equal(registerCalled, false, 'Must skip /register when phone is already CONNECTED on Meta');
+        assert.equal(saved?.phone_number_id, 'phone-connected');
+        await healthFinished;
+    } finally {
+        globalThis.fetch = originalFetch;
+        supabase.from = originalFrom;
+        AccountHealthService.updateHealth = originalUpdate;
+    }
+});
+
+test('recovers cleanly when /register times out if live status check confirms CONNECTED', async () => {
+    const originalFetch = globalThis.fetch;
+    const originalFrom = supabase.from;
+    const originalUpdate = AccountHealthService.updateHealth;
+    let saved: any = null;
+    let finishHealth!: () => void;
+    const healthFinished = new Promise<void>(resolve => { finishHealth = resolve; });
+    supabase.from = () => ({
+        select: () => {
+            const chain: any = { eq: () => chain, maybeSingle: async () => ({ data: { id: 'account-recovered' }, error: null }) };
+            return chain;
+        },
+        upsert: (row: any) => {
+            saved = { ...row, id: 'account-recovered' };
+            return { select: async () => ({ data: [saved], error: null }) };
+        }
+    });
+    AccountHealthService.updateHealth = async () => { finishHealth(); return saved; };
+    globalThis.fetch = (async (input: any) => {
+        const url = String(input);
+        if (url.endsWith('/register')) {
+            throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+        }
+        const payload = url.includes('/oauth/access_token') ? { access_token: 'signup-token' }
+            : url.includes('/subscribed_apps') ? { success: true }
+            : url.includes('/message_templates') ? {}
+            : url.includes('/debug_token') ? { data: { is_valid: true, scopes: ['whatsapp_business_messaging'] } }
+            : url.includes('fields=status') ? { id: 'phone-slow', status: 'CONNECTED' }
+            : { id: 'phone-slow', display_phone_number: '+917089293776', verified_name: 'Shibtain', status: 'PENDING' };
+        return new Response(JSON.stringify(payload));
+    }) as typeof fetch;
+    try {
+        const res = response();
+        await connectCallback({ organization_id: 'org-1', body: { code: 'code', waba_id: 'waba-1', phone_number_id: 'phone-slow' } }, res as any);
+        assert.equal(res.statusCode, 200);
+        assert.equal(res.body.success, true);
+        assert.equal(saved?.phone_number_id, 'phone-slow');
+        await healthFinished;
+    } finally {
+        globalThis.fetch = originalFetch;
+        supabase.from = originalFrom;
+        AccountHealthService.updateHealth = originalUpdate;
+    }
+});
