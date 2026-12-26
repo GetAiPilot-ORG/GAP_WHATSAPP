@@ -40,10 +40,6 @@ jspm_packages/
 .eslintcache
 
 # dotenv environment variables file
-.env
-.env.test
-.env.production
-.env.local
 .env.development.local
 .env.test.local
 .env.production.local
@@ -71,9 +67,9 @@ push_error_utf8.txt
 **/app-state-sync-*
 
 .planning/
-.vscode/
 
 # AI Assistant history and cache
 .claude-code-history/
 .codex-history/
 .gemini/
+config.bat
